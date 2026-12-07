@@ -1,5 +1,7 @@
 # Windows 构建及发行
 
+公开仓的 [Windows CI and release build](../../.github/workflows/windows.yml) 在 GitHub 托管的 Windows 环境编译宿主、桌面壳和界面。主分支还组装公开发布目录，用隔离数据实测宿主和随包 Reader，并输出对应提交、版本和文件摘要。准备发行时，由获授权的发行操作员在主分支运行此工作流并选择 `package_setup`，下载同一次运行的未签名 Setup、SHA-256 和构建回执，再交给现有签发入口。工作流不上传 GitHub Release、不持有更新私钥，也不会更新客户端索引。
+
 需要 Windows x64、Rust MSVC 与链接器、Node.js、NSIS、Python 3.11 及 uv。运行时输入须由可信环境从官方分发或锁定的依赖构造：CPython 3.11 x64（含标准库、SQLite 及许可）、uv、附依赖许可的 Reader 运行时，以及微软 Authenticode 有效的 [WebView2 Evergreen x64 离线安装器](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution)。依赖以 reader/uv.lock 锁定，浏览器读取还需 Playwright；不嵌入真实浏览器 profile。
 
 在仓库根运行以下命令。CONFIG 和公钥在源码的 packaging 目录，私钥不用于构建，也不交给外部 PR。

@@ -1,0 +1,88 @@
+name: Windows CI and release build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      package_setup:
+        description: Build an unsigned NSIS Setup for the trusted release operator
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}\target-windows
+      CARGO_TERM_COLOR: always
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24.13.1"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11.9"
+          architecture: x64
+      - name: Build Windows host, shell and frontend
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $target = 'x86_64-pc-windows-msvc'
+          $env:YANGMAO_UPDATE_PUBLIC_KEY_BASE64 = (Get-Content -LiteralPath packaging/update-public-key.txt -Raw).Trim()
+          rustup toolchain install 1.93.1 --profile minimal --target $target
+          cargo +1.93.1 build --locked --release --target $target --bin yangmao-ops
+          cargo +1.93.1 build --locked --release --target $target --manifest-path desktop/Cargo.toml --features workbench-next
+          npm ci
+          npm run build:next
+          python checks/bundle-verify.py --next --assets dist-next
+      - name: Stage and test the public distribution
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: |
+          ./packaging/prepare-windows-distribution.ps1 -OutputDir "$env:RUNNER_TEMP/workbench-release-inputs"
+      - name: Build unsigned Setup when requested
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.package_setup
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $output = Join-Path $env:RUNNER_TEMP 'workbench-release-inputs'
+          $setup = Join-Path $output 'YangmaoWorkbench-Setup-x64.exe'
+          $root = Join-Path $output 'bundle'
+          $inventory = Join-Path $output 'payload-files.nsh'
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe'
+          if (!(Test-Path -LiteralPath $compiler -PathType Leaf)) {
+            throw 'NSIS is missing from the Windows runner image'
+          }
+          & $compiler "/DINPUT_ROOT=$root" "/DINVENTORY=$inventory" "/DOUTPUT_EXE=$setup" ((Resolve-Path packaging/workbench.nsi).Path)
+          if ((Get-AuthenticodeSignature -LiteralPath $setup).Status -ne 'NotSigned') { throw 'Expected unsigned Setup' }
+          (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant() |
+            Set-Content -LiteralPath (Join-Path $output 'setup.sha256')
+      - name: Preserve verified build receipt
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-build-${{ github.sha }}
+          path: ${{ runner.temp }}/workbench-release-inputs/build-receipt.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Preserve unsigned Setup for the release operator
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.package_setup
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unsigned-windows-setup-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/workbench-release-inputs/YangmaoWorkbench-Setup-x64.exe
+            ${{ runner.temp }}/workbench-release-inputs/setup.sha256
+            ${{ runner.temp }}/workbench-release-inputs/build-receipt.json
+          if-no-files-found: error
+          retention-days: 14
