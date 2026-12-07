@@ -1,0 +1,835 @@
+/* 社媒总览 · 复刻原型的卡片列表 + 右侧详情面板布局。浅色。 */
+
+.sov {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+}
+
+.sov-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  flex: none;
+}
+
+.sov-title {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.sov-title h1 {
+  font-size: 21px;
+  margin: 0;
+}
+
+.sov-title .muted {
+  font-size: 15px;
+  border-left: 1px solid var(--line);
+  padding-left: 12px;
+}
+
+.sov-range {
+  min-width: 250px;
+}
+
+/* 主区：左卡片列表 + 右详情，原型三栏中的中右两栏 */
+.sov-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(340px, 1fr);
+  gap: 18px;
+  flex: 1;
+  min-height: 0;
+}
+.sov-body > * {
+  min-height: 0;
+  min-width: 0;
+}
+
+.sov-cards {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  overflow: hidden;
+}
+.sov-cardsnav {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-top: 10px;
+  font-size: 13.5px;
+  color: var(--dim);
+}
+.sov-cardsnav button {
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: 9px;
+  padding: 4px 12px;
+  font-size: 13px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.sov-cardsnav button:hover:not(:disabled) {
+  background: #f3f7fd;
+  border-color: #b9cce7;
+}
+.sov-cardsnav button:disabled {
+  color: #a5a5a8;
+  cursor: default;
+}
+
+.sov-card {
+  gap: 18px;
+  padding: 15px 18px;
+}
+
+.sov-card .pcard__logo {
+  width: 78px;
+  height: 68px;
+}
+
+.sov-card-scope {
+  font-size: 12px;
+}
+
+.sov-notintegrated {
+  color: var(--dim);
+  font-size: 14px;
+}
+
+.sov-spark {
+  width: 100%;
+  min-width: 90px;
+  max-width: 260px;
+  height: 64px;
+  flex: 1 1 0;
+}
+
+.sov-spark-missing {
+  flex: 1 1 0;
+  min-width: 90px;
+  text-align: center;
+  color: #999;
+}
+
+/* 右侧详情面板 */
+.sov-detail {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.sov-detailin {
+  padding: 0 10px 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  height: 100%;
+  min-height: 0;
+}
+
+.sov-detailhead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line-soft);
+  flex-wrap: wrap;
+  flex: none;
+}
+
+.sov-detailhead strong {
+  font-size: 24px;
+}
+
+.sov-detailtitle {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sov-detailsub {
+  font-size: 14px;
+}
+
+.sov-detailsub em {
+  font-style: normal;
+  font-weight: 700;
+  color: var(--ink);
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sov-detailsub small {
+  font-size: 12px;
+}
+
+.sov-metricseg {
+  margin-top: 4px;
+  flex-wrap: wrap;
+}
+
+.sov-metricseg button {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13.5px;
+  padding: 6px 8px;
+}
+
+.sov-plotnote {
+  font-size: 12px;
+  margin: 2px 0 0;
+}
+
+/* 多作品图注：分色圆点 + 作品标题/链接 */
+.sov-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.sov-legenditem {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--ink);
+  min-width: 0;
+}
+
+.sov-legenditem i {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  flex: none;
+}
+
+.sov-legenditem a {
+  color: inherit;
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 240px;
+  display: inline-block;
+  vertical-align: bottom;
+}
+
+.sov-legenditem a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+/* 作品列表 */
+.sov-works {
+  margin-top: 8px;
+}
+
+.sov-works h2 {
+  font-size: 15px;
+  margin: 0 0 6px;
+}
+
+.sov-work {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 2px;
+  border-bottom: 1px solid var(--line-soft);
+  text-decoration: none;
+  color: inherit;
+  font-size: 14px;
+}
+
+.sov-work:last-child {
+  border: 0;
+}
+
+.sov-work:hover .sov-worktitle {
+  color: var(--accent);
+}
+
+.sov-worktitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sov-workdate {
+  font-size: 12.5px;
+  flex: none;
+}
+
+.sov-work .ico {
+  color: #888;
+  flex: none;
+}
+
+.sov-plot {
+  padding: 8px 0 2px;
+}
+
+.sov-plottitle {
+  font-size: 15px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.sov-plot svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: hidden;
+}
+
+.sov-plot-empty {
+  padding: 34px 12px;
+  text-align: center;
+  color: var(--dim);
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  font-size: 14px;
+}
+
+/* 近 N 天 fact 行 */
+.sov-facts {
+  border-block: 1px solid #d6d6d9;
+  padding-top: 8px;
+  margin-top: 4px;
+}
+
+.sov-facts h2 {
+  margin-bottom: 4px;
+  font-size: 14px;
+}
+
+.sov-facts .fact {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 14px;
+}
+
+.sov-facts .fact:last-child {
+  border: 0;
+}
+
+.sov-facts .fact .ico {
+  color: #656568;
+}
+
+.sov-facts .fact strong {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.sov-facts .fact small {
+  font-size: 12px;
+}
+
+.sov-detailfoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+}
+
+.sov-account {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 16px;
+}
+
+.sov-account:hover {
+  color: #155cad;
+}
+
+.sov-footnote {
+  font-size: 13px;
+  margin: 0;
+}
+
+.sov-degraded-note {
+  margin: 0 0 12px;
+  padding: 9px 13px;
+  background: #fdf6e4;
+  border: 1px solid #eee0b8;
+  border-radius: 9px;
+  font-size: 13px;
+  color: #7a5b12;
+}
+
+/* ===== 平台详情页（原型 expanded 模式） ===== */
+.sov--detail {
+  display: grid;
+  gap: 0;
+}
+
+.pdt {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+
+.pdt-topbar {
+  display: flex;
+  align-items: center;
+}
+
+.pdt-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid #dedee0;
+  background: #fff;
+  border-radius: 9px;
+  padding: 7px 13px;
+  font-size: 14px;
+  color: var(--ink);
+  cursor: pointer;
+  transition: background-color 130ms ease, border-color 130ms ease;
+}
+
+.pdt-back:hover {
+  background: #f3f7fd;
+  border-color: #b9cce7;
+}
+
+.pdt-heading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.pdt-logo {
+  width: 53px;
+  height: 53px;
+  border-radius: 10px;
+  background: #f0f0f1;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.pdt-title {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pdt-title strong {
+  font-size: 24px;
+  line-height: 1.1;
+}
+
+.pdt-title small {
+  color: #616164;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pdt-creator {
+  font-style: normal;
+}
+
+/* 详情大图表：容器比右栏简报宽，SVG 自适应放大 */
+.pdt-chart {
+  display: grid;
+  gap: 10px;
+}
+
+.pdt-metricseg {
+  max-width: 560px;
+}
+
+.pdt-plotwide {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  padding: 16px 18px 12px;
+  max-width: 900px;
+}
+
+.pdt-plotwide .sov-plot svg {
+  width: 100%;
+  height: auto;
+}
+
+.pdt-plot {
+  max-width: 900px;
+}
+
+/* 创作者数据分组（对照原型 studio） */
+.pdt-studio {
+  padding: 14px 4px 4px 0;
+}
+
+.studio-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 9px;
+  flex-wrap: wrap;
+}
+
+.studio-top h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.studio-seg {
+  min-width: min(440px, 100%);
+}
+
+.studio-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0 15px;
+}
+
+.studio-item {
+  padding: 6px 0;
+  border-bottom: 1px solid #e5e5e8;
+  min-width: 0;
+}
+
+.studio-item small {
+  display: block;
+  color: #616164;
+  font-size: 13px;
+}
+
+.studio-item strong {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-note {
+  color: #616164;
+  font-size: 13px;
+  margin-top: 7px;
+}
+
+.pdt-account {
+  width: max-content;
+}
+
+/* 详情页时间范围（原型 overview-expanded #range） */
+.sov-detail-range {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.sov-detail-range .dim {
+  font-size: 13px;
+}
+
+@media (max-width: 900px) {
+  .studio-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .studio-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .studio-seg {
+    min-width: 0;
+    width: 100%;
+  }
+  .pdt-plotwide {
+    padding: 12px 12px 8px;
+  }
+}
+
+.sov-error {
+  color: var(--bad-fg);
+}
+
+/* ===== 跨日未结原单 ===== */
+.openwork {
+  margin: 0 0 15px;
+  padding: 14px 16px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+}
+
+.openwork h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+  margin: 0 0 10px;
+}
+
+.openwork-count {
+  font-size: 12px;
+}
+
+.openwork-list {
+  display: grid;
+  gap: 9px;
+}
+
+.openwork-row {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: linear-gradient(110deg, #fff, #fafafa);
+  text-decoration: none;
+  color: inherit;
+  transition: background-color 130ms ease, border-color 130ms ease;
+}
+
+.openwork-row:hover {
+  background: #f3f7fd;
+  text-decoration: none;
+  border-color: #b9cce7;
+}
+
+.openwork-tile {
+  width: 34px;
+  height: 34px;
+}
+
+.openwork-copy {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.openwork-copy strong {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.openwork-copy small {
+  font-size: 12.5px;
+}
+
+.openwork-badges {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  flex: none;
+}
+
+.openwork-chevron {
+  color: #777;
+  flex: none;
+  transition: translate 140ms var(--motion-ease);
+}
+
+.openwork-row:hover .openwork-chevron {
+  translate: 3px 0;
+}
+
+/* ===== 紧凑形态：首屏只留一行入口/数量，不挤占平台卡与数据图 ===== */
+.openwork--compact {
+  padding: 10px 16px;
+  margin: 0 0 14px;
+}
+
+.openwork-compact-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.openwork-compact-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14.5px;
+  font-weight: 600;
+  flex: none;
+}
+
+.openwork-compact-label .ico {
+  color: var(--accent);
+}
+
+.openwork-compact-msg {
+  font-size: 13.5px;
+}
+
+.openwork-compact-latest {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+}
+
+.openwork--compact .openwork-count {
+  flex: none;
+}
+
+.openwork-toggle {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: 9px;
+  padding: 5px 12px;
+  font-size: 13px;
+  color: var(--ink);
+  cursor: pointer;
+  flex: none;
+  transition: background-color 130ms ease, border-color 130ms ease;
+}
+
+.openwork-toggle:hover {
+  background: #f3f7fd;
+  border-color: #b9cce7;
+}
+
+.openwork-toggle-ico {
+  transition: rotate 150ms ease;
+  rotate: 90deg;
+}
+
+.openwork-toggle-ico.is-open {
+  rotate: -90deg;
+}
+
+.openwork--compact .openwork-list {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+}
+
+@media (max-width: 720px) {
+  .openwork-badges {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 3px;
+  }
+}
+
+/* 窄屏：详情不再 sticky 侧栏，降到卡片下方 */
+@media (max-width: 1080px) {
+  .sov-body {
+    grid-template-columns: 1fr;
+  }
+  .sov-detail {
+    position: static;
+  }
+}
+
+@media (max-width: 720px) {
+  .sov-spark,
+  .sov-spark-missing {
+    min-width: 90px;
+  }
+  .sov-card {
+    gap: 12px;
+    padding: 12px 13px;
+  }
+  .sov-card .pcard__logo {
+    width: 52px;
+    height: 48px;
+  }
+  .sov-card .pcard__logo .ico {
+    width: 28px;
+    height: 28px;
+  }
+}
+
+/* 右栏内部约束：segment 与图表可收缩，内容优先保证可读 */
+.sov-detailhead,
+.sov-metricseg,
+.sov-plot,
+.sov-facts,
+.sov-works,
+.sov-detailfoot {
+  min-width: 0;
+}
+
+.sov-metricseg {
+  flex: none;
+}
+
+.sov-detailin .sov-plot {
+  flex: 1 1 170px;
+  min-height: 170px;
+  display: flex;
+  flex-direction: column;
+}
+
+.sov-detailin .sov-plot svg {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 100%;
+}
+
+.sov-plot-empty {
+  flex: 1;
+}
+
+.sov-facts {
+  flex: none;
+}
+
+.sov-works {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 96px;
+  overflow: hidden;
+}
+
+.sov-works .sov-work {
+  padding: 6px 2px;
+}
+
+.sov-detailfoot {
+  flex: none;
+}
+
+/* 平台卡片行高度收紧，让七张卡在一屏内尽量多见 */
+.sov-card {
+  padding: 12px 16px;
+}
+
+.sov-footnote {
+  flex: none;
+}

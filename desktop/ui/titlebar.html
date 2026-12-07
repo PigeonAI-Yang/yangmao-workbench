@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>羊毛团 · 运营工作台</title>
+<style>
+  :root {
+    --ym-ink: #151310;
+    --ym-accent: #ffd21f;
+    --ym-line: #e3e0d8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; overflow: hidden; }
+  body {
+    font-family: system-ui, "Microsoft YaHei", "Segoe UI", sans-serif;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  /* 浅色原生风底，与工作台浅色主题一致 */
+  #bar {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: stretch;
+    background: #faf9f6;
+    border-bottom: 1px solid var(--ym-line);
+  }
+  #sheep {
+    display: flex;
+    align-items: center;
+    padding: 0 6px 0 10px;
+  }
+  #sheep img { width: 22px; height: 22px; display: block; }
+  #title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  #title .name {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ym-ink);
+    letter-spacing: .3px;
+  }
+  #title .name em {
+    font-style: normal;
+    background: linear-gradient(transparent 62%, var(--ym-accent) 62%);
+    padding: 0 1px;
+  }
+  #spacer { flex: 1; min-width: 6px; }
+
+  /* Windows 原生风窗口按钮。悬停高亮由 JS 类驱动而不是 :hover——
+   * WebView2 在最小化还原后可能收不到 mouseleave，:hover 会滞留，
+   * 看起来像「最小化单独一块灰底」。JS 在点击/失焦时强制清掉悬停类。 */
+  .wc {
+    width: 46px;
+    border: 0;
+    background: transparent;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    color: #1c1b18;
+    padding: 0;
+  }
+  .wc svg { display: block; }
+  .wc.hv { background: #e8e6e1; }
+  .wc:active { background: #dcdad4; }
+  .wc.err { background: #f3c0b9 !important; }
+  #wc-close.hv { background: #e81123; color: #fff; }
+  #wc-close.hv svg, #wc-close:active svg { stroke: #fff; }
+
+  /* 最大化 / 还原图标互斥 */
+  #ico-max-restore { display: none; }
+  body.maximized #ico-max-restore { display: block; }
+  body.maximized #ico-max-square { display: none; }
+</style>
+</head>
+<body data-tauri-drag-region>
+  <div id="bar" data-tauri-drag-region="deep">
+    <div id="sheep"><img src="sheep-128.png" alt="" draggable="false" /></div>
+    <div id="title">
+      <span class="name"><em>羊毛团</em> · 运营工作台</span>
+    </div>
+    <div id="spacer"></div>
+
+    <button class="wc" id="wc-min" type="button" title="最小化" aria-label="最小化">
+      <svg width="11" height="11" viewBox="0 0 11 11"><line x1="1" y1="5.5" x2="10" y2="5.5" stroke="currentColor" stroke-width="1.2"/></svg>
+    </button>
+    <button class="wc" id="wc-max" type="button" title="最大化 / 还原" aria-label="最大化或还原">
+      <svg id="ico-max-square" width="11" height="11" viewBox="0 0 11 11"><rect x="1.5" y="1.5" width="8" height="8" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+      <svg id="ico-max-restore" width="11" height="11" viewBox="0 0 11 11" fill="none" stroke="currentColor" stroke-width="1.1"><rect x="1" y="3" width="7" height="7"/><path d="M3.5 3 V1 h7.5 v7 h-2"/></svg>
+    </button>
+    <button class="wc" id="wc-close" type="button" title="关闭窗口（不影响后台服务）" aria-label="关闭窗口">
+      <svg width="11" height="11" viewBox="0 0 11 11" stroke="currentColor" stroke-width="1.2"><line x1="1" y1="1" x2="10" y2="10"/><line x1="10" y1="1" x2="1" y2="10"/></svg>
+    </button>
+  </div>
+
+<script>
+(function () {
+  function inv(cmd) {
+    return window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke(cmd);
+  }
+  function wire(id, cmd) {
+    var el = document.getElementById(id);
+    el.addEventListener('click', function () {
+      var r = inv(cmd);
+      // 命令被拒时按钮短暂变红，不让失败无声无息
+      if (r && typeof r.catch === 'function') {
+        r.catch(function () {
+          el.classList.add('err');
+          setTimeout(function () { el.classList.remove('err'); }, 900);
+        });
+      }
+    });
+  }
+  wire('wc-min', 'plugin:window|minimize');
+  wire('wc-max', 'plugin:window|toggle_maximize');
+  wire('wc-close', 'plugin:window|close');
+
+  // JS 驱动的悬停类：点击（最小化后还原）、窗口失焦、指针移出都会清掉，
+  // 不会出现「只有一个按钮挂着灰底」的滞留状态。
+  var wcs = document.querySelectorAll('.wc');
+  function clearHover() {
+    wcs.forEach(function (el) { el.classList.remove('hv'); });
+  }
+  wcs.forEach(function (el) {
+    el.addEventListener('pointerenter', function () { el.classList.add('hv'); });
+    el.addEventListener('pointerleave', function () { el.classList.remove('hv'); });
+    el.addEventListener('click', function () { el.classList.remove('hv'); });
+  });
+  window.addEventListener('blur', clearHover);
+
+  window.__ymShellMax = function (maximized) {
+    document.body.classList.toggle('maximized', !!maximized);
+    document.getElementById('wc-max').title = maximized ? '还原' : '最大化';
+  };
+})();
+</script>
+</body>
+</html>

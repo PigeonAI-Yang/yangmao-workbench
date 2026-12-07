@@ -1,0 +1,468 @@
+/*
+ * 新视觉外壳 · 浅色主题，复刻站主验收原型 social-overview-wireframe 的设计语言。
+ * 设计 token、三栏布局、卡片、segment、徽章、平台导航、趋势火花线均来自原型，
+ * 但把原型的「固定坐标 + transform scale」改为「弹性三栏 + 内部滚动区」，
+ * 使可变真实业务内容在桌面三栏与窄屏单栏下都可用。深色旧视觉随之退役。
+ */
+
+:root {
+  font: 15px/1.55 "Segoe UI", "Microsoft YaHei", sans-serif;
+  color: #171717;
+  background: #f1f1f2;
+  color-scheme: light;
+  --bg: #f1f1f2;
+  --center-bg: #f7f7f8;
+  --paper: #ffffff;
+  --paper-soft: #fafafa;
+  --line: #dedee0;
+  --line-soft: #e7e7e8;
+  --ink: #171717;
+  --muted: #616164;
+  --dim: #59595b;
+  --accent: #1559b6;
+  --accent-soft: #e7effb;
+  --accent-line: #c9def9;
+  --good-bg: #e6f3ec;
+  --good-fg: #226544;
+  --wait-bg: #fcf0dd;
+  --wait-fg: #815800;
+  --radius: 14px;
+  --radius-lg: 18px;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --motion-ease: cubic-bezier(0.2, 0.72, 0.25, 1);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+}
+
+button,
+select,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+a:focus-visible {
+  outline: 3px solid #1766d1;
+  outline-offset: 2px;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0 0 10px;
+}
+
+h1 {
+  font-size: 21px;
+  margin: 0;
+}
+
+h2 {
+  font-size: 18px;
+}
+
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ico {
+  flex: none;
+  vertical-align: middle;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.dim {
+  color: var(--dim);
+}
+
+/* ===== 外壳三栏 =====
+ * 左：品牌 + 工作台导航 + 平台导航 + 范围说明。
+ * 中：当前业务主区（列表或总览）。
+ * 右：详情面板（原型 inspector）。 */
+.pshell {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr);
+}
+
+.pshell__rail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 18px 14px 16px;
+  border-right: 1px solid var(--line);
+  background: var(--bg);
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow: auto;
+}
+
+.pshell__brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 8px 20px;
+}
+
+.pshell__brandmark {
+  width: 55px;
+  height: 55px;
+  background: #fff;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  box-shadow: var(--shadow);
+  color: var(--ink);
+}
+
+.pshell__brand strong {
+  font-size: 21px;
+  display: block;
+  line-height: 1.1;
+}
+
+.pshell__brand p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.pnav {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+}
+
+.pnav button {
+  border: 0;
+  background: none;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  text-align: left;
+  padding: 0 16px;
+  height: 41px;
+  border-radius: 12px;
+  color: var(--ink);
+  font-size: 15px;
+  transition: background-color 130ms ease;
+}
+
+.pnav button:hover {
+  background: #e4e4e6;
+}
+
+.pnav button[aria-current="page"] {
+  background: #dddde0;
+  font-weight: 600;
+}
+
+.pnav button .ico {
+  color: #4c4c50;
+}
+
+.pshell__railtitle {
+  border-top: 1px solid #d2d2d4;
+  margin-top: 14px;
+  padding: 14px 8px 4px;
+  color: #636367;
+  font-size: 14px;
+}
+
+.pnav--platforms button {
+  height: 35px;
+  padding-inline: 14px;
+  gap: 14px;
+}
+
+.pnav--platforms button[aria-pressed="true"] {
+  background: #dddde0;
+}
+
+.pshell__rangenote {
+  margin-top: auto;
+  padding: 14px 8px 2px;
+  font-size: 13px;
+  color: var(--dim);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.pshell__main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--center-bg);
+}
+
+/* 标签 */
+.ptag {
+  border: 1px solid #c9c9cd;
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: 12px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+
+/* segment 分段切换（原型 .segment） */
+.pseg {
+  display: flex;
+  align-items: stretch;
+  border-radius: 12px;
+  padding: 3px;
+  background: #e9e9eb;
+  gap: 2px;
+}
+
+.pseg button {
+  flex: 1;
+  border: 0;
+  background: none;
+  border-radius: 10px;
+  white-space: nowrap;
+  color: #525256;
+  font-size: 15px;
+  padding: 6px 12px;
+  transition: background-color 130ms ease, color 130ms ease;
+}
+
+.pseg button[aria-pressed="true"] {
+  background: #fff;
+  color: #151515;
+  font-weight: 700;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+}
+
+/* 徽章（原型 .badge） */
+.pbadge {
+  font-size: 13px;
+  border-radius: 99px;
+  padding: 4px 10px;
+  background: #ededf0;
+  color: #555;
+  white-space: nowrap;
+  width: max-content;
+}
+
+.pbadge--good {
+  background: var(--good-bg);
+  color: var(--good-fg);
+}
+
+.pbadge--wait {
+  background: var(--wait-bg);
+  color: var(--wait-fg);
+}
+
+.pbadge--bad {
+  background: #fadfds;
+  color: #9c2b21;
+}
+
+.pbadge--info {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* 平台导航 tile */
+.ptile {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: #f0f0f2;
+  color: #555;
+}
+
+/* 卡片（原型 .card）· 平台/列表行通用 */
+.pcard {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 20px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: linear-gradient(110deg, #fff, #fafafa);
+  padding: 15px 18px;
+  box-shadow: var(--shadow);
+  width: 100%;
+  transition: background-color 130ms ease, border-color 130ms ease, box-shadow 130ms ease;
+}
+
+.pcard:hover {
+  background: #f3f7fd;
+}
+
+.pcard[aria-pressed="true"] {
+  border: 2px solid #75757a;
+  padding-inline: 17px;
+}
+
+.pcard__logo {
+  width: 74px;
+  height: 68px;
+  display: grid;
+  place-items: center;
+  border-radius: 13px;
+  background: #f0f0f1;
+  flex: none;
+}
+
+.pcard__copy {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+
+.pcard__copy strong {
+  font-size: 19px;
+  line-height: 1.15;
+}
+
+.pcard .chevron {
+  color: #777;
+  transition: translate 140ms var(--motion-ease);
+}
+
+.pcard:hover .chevron {
+  translate: 3px 0;
+}
+
+/* 行内元信息（图标+文字，竖线分隔） */
+.pmeta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  white-space: nowrap;
+  color: var(--ink);
+}
+
+.pmeta .ico {
+  color: #656568;
+}
+
+.pmeta i {
+  width: 1px;
+  height: 15px;
+  background: #ccc;
+  margin: 0 8px;
+}
+
+/* 趋势火花线容器 */
+.pspark {
+  width: 220px;
+  height: 64px;
+  flex: none;
+}
+
+/* 进入动效（respect reduced motion） */
+@keyframes pshell-in {
+  from {
+    opacity: 0.62;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.panim-in {
+  animation: pshell-in 160ms var(--motion-ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ===== 窄屏：左栏收起为顶部横排，三栏降单栏 ===== */
+@media (max-width: 900px) {
+  .pshell {
+    grid-template-columns: 1fr;
+  }
+  .pshell__rail {
+    position: static;
+    height: auto;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    overflow: visible;
+    padding: 10px 12px;
+  }
+  .pshell__brand {
+    padding: 0 8px 0 0;
+  }
+  .pshell__brandmark {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+  }
+  .pnav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .pnav button {
+    height: 36px;
+    padding: 0 12px;
+    gap: 8px;
+  }
+  .pshell__railtitle,
+  .pnav--platforms,
+  .pshell__rangenote {
+    display: none;
+  }
+}

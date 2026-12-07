@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>羊毛团运营工作台</title>
+<style>
+:root{color-scheme:light;--bar:#f0f0f5;--ink:#282930}html[data-theme=dark]{color-scheme:dark;--bar:#242424;--ink:#eee}
+*{box-sizing:border-box}body{margin:0;background:var(--bar);color:var(--ink);font:14px "Segoe UI","Microsoft YaHei",sans-serif}
+iframe{position:fixed;inset:0;width:100%;height:100%;border:0}#drag{position:fixed;left:116px;right:380px;top:0;height:32px}
+#window{position:fixed;right:0;top:0;height:33px;display:flex;background:var(--bar)}button{color:inherit;font:16px "Segoe UI Symbol",sans-serif;background:none;border:0;width:40px;cursor:pointer}button:hover{background:#90909a30}#close:hover{background:#c42b38;color:white}
+#offline{position:fixed;inset:34px 0 0;display:grid;place-content:center;text-align:center;background:var(--bar)}#offline[hidden]{display:none}#offline button{width:auto;font:inherit;text-decoration:underline}
+</style></head><body>
+<iframe title="运营工作台" id="app" allow="clipboard-write" sandbox="allow-same-origin allow-scripts allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox"></iframe>
+<div id="offline"><p id="status">正在连接工作台…</p><button id="retry">重新连接</button></div>
+<div id="drag" data-tauri-drag-region></div><div id="window"><button id="min" aria-label="最小化">−</button><button id="max" aria-label="最大化">□</button><button id="close" aria-label="关闭">×</button></div>
+<script>
+const origin="http://127.0.0.1:"+(Number(new URLSearchParams(location.search).get("port"))||8877),frame=document.querySelector("#app"),offline=document.querySelector("#offline");
+let timeout;
+function connect(){clearTimeout(timeout);offline.hidden=false;document.querySelector("#status").textContent="正在连接工作台…";frame.src=origin+"/";timeout=setTimeout(()=>document.querySelector("#status").textContent="新版工作台未连接。",6000)}
+addEventListener("message",e=>{if(e.source!==frame.contentWindow||e.origin!==origin||e.data?.type!=="workbench-frame")return;
+  clearTimeout(timeout);offline.hidden=true;document.documentElement.dataset.theme=e.data.theme==="dark"?"dark":"light";
+});
+window.__ymShellMax=max=>{const b=document.querySelector("#max");b.textContent=max?"❐":"□";b.setAttribute("aria-label",max?"还原":"最大化")};
+for(const [id,cmd] of [["min","minimize"],["max","toggle_maximize"],["close","close"]])
+  document.getElementById(id).onclick=()=>window.__TAURI_INTERNALS__.invoke("plugin:window|"+cmd);
+document.querySelector("#retry").onclick=connect;connect();
+</script></body></html>

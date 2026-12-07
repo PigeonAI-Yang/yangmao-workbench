@@ -1,0 +1,242 @@
+/* 视频作品登记与采样状态 */
+.vr {
+  margin: 18px 0 24px;
+}
+
+.vr h2 {
+  margin: 0 0 6px;
+}
+
+.vr-alert {
+  color: #9c2b21;
+  background: #f9ecea;
+  border: 1px solid #e5a79e;
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+
+.vr-statusline {
+  color: #1559b6;
+  background: #e7effb;
+  border: 1px solid #bcd6f2;
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+
+.vr-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.vr-card {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vr-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.vr-card__head h3 {
+  margin: 0;
+}
+
+.vr-card__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.vr-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid #c9c9cd;
+  color: #59595b;
+  background: #f4f4f6;
+  white-space: nowrap;
+}
+
+.vr-badge--ok {
+  color: #226544;
+  border-color: #9fd0ab;
+  background: #e6f3ec;
+}
+
+.vr-badge--missing {
+  color: #815800;
+  border-color: #d8cfa8;
+  background: #fcf0dd;
+}
+
+.vr-missing {
+  margin: 0;
+  color: #815800;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.vr-line {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  word-break: break-all;
+}
+
+.vr-field-label {
+  display: block;
+  font-size: 12px;
+  color: var(--dim);
+  margin-bottom: 4px;
+}
+
+.vr-slot {
+  border-top: 1px dashed var(--line);
+  padding-top: 8px;
+}
+
+.vr-target {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vr-target__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vr-target__grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  margin: 0;
+}
+
+.vr-target__grid dt {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.vr-target__grid dd {
+  margin: 0;
+  font-size: 13px;
+}
+
+.vr-mono {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 12.5px;
+}
+
+.vr-form {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fafafa;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.vr-form--warn {
+  border-color: #d8cfa8;
+  background: #fcf8ec;
+}
+
+.vr-form h4 {
+  margin: 0;
+}
+
+.vr-form p {
+  margin: 0;
+}
+
+.vr-form__grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vr-form__grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.vr-form input[type="text"],
+.vr-form input[type="date"],
+.vr-form input[type="datetime-local"],
+.vr-form select {
+  font: inherit;
+  font-weight: 400;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+}
+
+.vr-form__confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #9c2b21;
+}
+
+.vr-form__confirm input {
+  width: 16px;
+  height: 16px;
+}
+
+.vr-form__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.vr-btn {
+  background: var(--gold);
+  color: #f4f4f6;
+  border: 0;
+  border-radius: 8px;
+  padding: 7px 18px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.vr-btn:hover:not(:disabled) {
+  filter: brightness(0.92);
+}
+
+.vr-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.vr-btn--ghost {
+  background: transparent;
+  color: #815800;
+  border: 1px solid #d8cfa8;
+}

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "yangmao.report.snapshot-coverage",
+  "display_name": "档案日期覆盖报告",
+  "version": "1.0.0",
+  "kind": "optional",
+  "entry": {
+    "command": "host.snapshot-coverage"
+  },
+  "capabilities": [
+    "report.snapshot-coverage"
+  ],
+  "routes": [
+    "report.snapshot-coverage"
+  ],
+  "data_dir": "{data_root}/plugins/yangmao.report.snapshot-coverage",
+  "uninstall": {
+    "mode": "remove",
+    "preserve_data": true
+  }
+}

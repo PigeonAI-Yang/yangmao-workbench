@@ -1,0 +1,126 @@
+.app-body>main>.view[data-view=plugins]{overflow:hidden;flex:1;min-height:0}
+
+/* 插件中心页（向导 / 管理 / 能力 / 审计）。所有规则 @scope 于 .pl-page，不污染全站。 */
+
+@scope (.pl-page){
+
+:scope{display:flex;flex-direction:column;gap:9px;min-height:0;overflow:hidden}
+.pl-viewtabs{flex:none}
+.pl-viewtabs .tab,.pl-gtabs .tab{border:1px solid transparent;border-radius:6px;padding:4px 12px;font-size:var(--t-ui);color:var(--muted);background:transparent;cursor:pointer}
+.pl-viewtabs .tab[aria-pressed="true"],.pl-gtabs .tab[aria-pressed="true"]{color:var(--ink);background:var(--btn-bg);border-color:var(--frame)}
+
+/* ---- 状态徽章（只在深浅主题给出，亮暗自动随工作台主题变量走） ---- */
+.pl-pill{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:1px 9px;font-size:calc(var(--t-meta)*.92);line-height:var(--lh-meta);white-space:nowrap;font-weight:550}
+.pl-pill::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.pl-ok{background:var(--green-bg);color:var(--green)}
+.pl-warn{background:var(--amber-bg);color:var(--amber)}
+.pl-bad{background:var(--red-bg);color:var(--red)}
+.pl-flat{background:var(--hover);color:var(--muted)}
+.pl-pill-warn{background:var(--amber-bg);color:var(--amber);border-color:transparent}
+.pl-err{color:var(--red);margin:2px 0}
+.pl-ok{color:var(--green);margin:2px 0}
+.pl-warn-text{color:var(--amber);margin:2px 0}
+.pl-subid{display:block;font-size:calc(var(--t-meta)*.88)}
+.mono{font-family:var(--mono);font-size:.92em}
+.pl-readerstatus{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.pl-readerstatus strong{margin-right:2px}
+.pl-readerstatus .mono{word-break:break-all}
+
+/* ---- 通用表 / 卡片 ---- */
+.pl-manager,.pl-wizard,.pl-caps,.pl-audit{display:flex;flex-direction:column;gap:9px;min-height:0;flex:1 1 auto;position:relative}
+.pl-table tbody td .seg{margin-left:8px}
+.pl-cards{display:grid;grid-template-columns:1fr;gap:9px;align-content:start}
+.pl-card{border:1px solid var(--frame);border-radius:10px;background:var(--surface);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.pl-card header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.pl-card strong{font-weight:600}
+.pl-kv{display:grid;grid-template-columns:minmax(4.5em,max-content) minmax(0,1fr);gap:4px 12px;margin:0;font-size:var(--t-ui);line-height:1.5}
+.pl-kv dt{color:var(--muted);white-space:nowrap}
+.pl-kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.pl-kv+ .pl-kv{margin-top:6px}
+.pl-caplist{display:flex;flex-wrap:wrap;gap:4px 8px}
+.pl-cap{font-size:calc(var(--t-meta) + 1px)}
+.pl-cap+.pl-cap{margin-left:0}
+.pl-card header .pl-subid{font-weight:400;margin-left:2px}
+.pl-card header strong{margin-right:auto}
+
+/* ---- 工具行 / 操作 ---- */
+.pl-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none;flex-wrap:wrap}
+.pl-toolbarleft{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.pl-installform{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pl-installform textarea{width:100%;min-height:120px;flex:1 0 100%;box-sizing:border-box;font-family:var(--mono,ui-monospace,Consolas,monospace);font-size:calc(var(--t-meta) + 1px)}
+.pl-installform .pl-pickrow{display:flex;gap:8px;flex-wrap:wrap;flex:1 0 100%}
+.pl-installform .pl-pickrow .button{margin-top:0}
+.pl-reportline{display:flex;align-items:center;gap:8px;margin:8px 0 0}
+
+.pl-installform{align-items:flex-start}
+.pl-installform .pl-field{flex:1 1 100%}
+.pl-installform .button{margin-top:4px}
+.pl-installform input{min-width:280px;flex:1 1 260px}
+.pl-card .pl-installform input{min-width:0}
+.pl-actions-row{display:flex;align-items:center;gap:10px;flex:none;flex-wrap:wrap}
+.pl-sheet-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:12px}
+.seg.danger{border-color:var(--red);color:var(--red)}
+.seg.danger:hover:not(:disabled){background:var(--red-bg)}
+.pl-confirm p{margin:4px 0}
+
+/* ---- 清单 ---- */
+.pl-list{list-style:none;margin:6px 0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:var(--t-ui);line-height:1.5}
+.pl-list li{border-left:2px solid var(--frame);padding-left:9px}
+.pl-gaplist{border:1px solid var(--frame);border-radius:10px;background:var(--surface);padding:9px 12px;display:flex;flex-direction:column;gap:5px;font-size:var(--t-ui)}
+.pl-gaplist ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px;line-height:1.5}
+.pl-gaplist strong{font-weight:600}
+.pl-errbox{border:1px solid var(--frame);border-radius:10px;padding:9px 12px;display:flex;flex-direction:column;gap:6px}
+
+/* ---- 表单 ---- */
+.pl-formgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:9px 14px}
+.pl-field{display:flex;flex-direction:column;gap:4px;font-size:var(--t-ui)}
+.pl-field>span{color:var(--muted);font-size:var(--t-meta)}
+.pl-field input,.pl-field select{width:100%}
+.pl-plugform{display:flex;flex-direction:column;gap:9px}
+select,input{padding:5px 8px;border:1px solid var(--frame);border-radius:6px;background:var(--surface);color:var(--ink);font-size:var(--t-ui)}
+
+/* ---- 向导步骤条 ---- */
+.pl-steps{display:flex;flex:none;gap:8px;flex-wrap:wrap}
+.pl-steps button{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--frame);border-radius:999px;background:var(--surface);color:var(--muted);padding:4px 13px 4px 5px;font-size:var(--t-ui);cursor:pointer}
+.pl-steps button .pl-stepno{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:var(--hover);color:var(--muted);font-size:calc(var(--t-meta)*.92);font-weight:600}
+.pl-steps button[aria-current="step"]{color:var(--ink);border-color:var(--accent,var(--ink));font-weight:600}
+.pl-steps button[aria-current="step"] .pl-stepno{background:var(--ink);color:var(--surface)}
+.pl-stepbody{display:flex;flex-direction:column;min-height:0;flex:1 1 auto}
+.pl-stepbody>*{display:flex;flex-direction:column;gap:9px;min-height:0;flex:1 1 auto;position:relative}
+.pl-stepnav{display:flex;justify-content:space-between;gap:10px;flex:none}
+.pl-scanbar{display:flex;align-items:center;gap:14px;flex:none;flex-wrap:wrap;font-size:var(--t-ui)}
+.pl-sum{display:inline-flex;gap:8px}
+.pl-gtabs{display:flex;gap:2px;flex:none;flex-wrap:wrap}
+
+/* ---- 浏览器卡 ---- */
+.pl-browsers{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:9px;flex:none}
+.pl-browser{border:1px solid var(--frame);border-radius:10px;background:var(--surface);padding:8px 11px;display:flex;flex-direction:column;gap:5px;font-size:var(--t-ui)}
+.pl-browser strong{font-weight:600}
+.pl-browser small{overflow-wrap:anywhere}
+.pl-browser .pl-pill{align-self:flex-start}
+.pl-browserstep select{min-width:170px}
+.pl-browserstep .pl-card select{width:100%}
+
+/* ---- Sheet 内区块 ---- */
+.pl-block{display:flex;flex-direction:column;gap:6px}
+.pl-block h4{margin:0;font-size:var(--t-ui);font-weight:600}
+.pl-capsblock{margin-top:8px}
+
+@media(max-width:720px){
+ .pl-card{padding:8px 10px;gap:6px}
+ .pl-steps{flex-wrap:wrap;gap:6px;padding:2px}
+ .pl-steps::-webkit-scrollbar{display:none}
+ .pl-steps button{flex:1 1 40%;padding:4px 8px;justify-content:center}
+ .pl-toolbar{flex-direction:column;align-items:stretch}
+ .pl-toolbarleft{justify-content:space-between}
+ .pl-installform input{min-width:0}
+ .pl-installform .button{flex:none}
+ .pl-scanbar{gap:8px}
+}
+}
+/* 操作按钮统一为小型实体按钮（沿用清单页按钮化惯例），链接感弱化 */
+.pl-page .link-button{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:26px;padding:2px 10px;border:1px solid var(--frame);border-radius:8px;background:var(--surface);color:var(--ink);font-size:12.5px;line-height:1.2;white-space:nowrap;cursor:pointer}
+.pl-page .link-button:hover{border-color:var(--ink);text-decoration:none}
+.pl-page .link-button:active{transform:translateY(1px)}
+.pl-page .link-button:disabled{opacity:.45;cursor:not-allowed}
+

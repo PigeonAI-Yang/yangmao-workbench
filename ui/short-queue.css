@@ -1,0 +1,298 @@
+/* X 短帖批量队列面板 · 标准数据表格(2026-12-05 站主指令:表头/行/列/网格线规整)
+   注意:本文件被 vite.next 的隔离插件豁免,全局生效——选择器必须保持 sq- 前缀
+   或带 [data-view=queue] 限定,不得新增无前缀裸选择器。
+   变量 fallback 按浅色主题取 reference.css 令牌值,
+   深色主题由外壳变量自动覆盖。 */
+
+/* ---- 全页视图(2026-12-06 站主指令:不做弹层,做成全页;高度自适应翻页) ----
+   高度链:.screen(100dvh) → .app-body(grid) → main(flex) → .view(flex:1) →
+   .short-queue(flex:1) → .sq-tablewrap(flex:1)。每层定死,表格容器 clientHeight
+   即为真值,面板直接量它定每页行数,不再估视窗也不靠偏移链。
+   .view 隐藏溢出:行数交给翻页,不允许整页滚动把翻页条顶出屏幕。 */
+[data-view="queue"] {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+[data-view="queue"] > .short-queue {
+  flex: 1;
+  min-height: 0;
+}
+
+/* ---- 面板外框 ---- */
+.short-queue {
+  margin-bottom: 8px;
+  background: var(--panel, var(--paper, #ffffff));
+  border: 1px solid var(--frame, var(--line, #dfe0e7));
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow-wrap: anywhere;
+}
+
+.short-queue h2 {
+  margin: 0;
+  font-size: 16px;
+  color: var(--ink, #23242a);
+}
+
+.short-queue h2 small {
+  font-weight: 400;
+  color: var(--muted, var(--dim, #676b78));
+  font-size: 12.5px;
+}
+
+.short-queue h3 {
+  margin: 10px 0 4px;
+  font-size: 14px;
+  color: var(--ink, #23242a);
+}
+
+/* ---- 删除失败响亮告警(2026-12-05 CTO 验收闸门) ---- */
+.sq-delete-failed {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 2px solid var(--red, #b91c1c);
+  border-radius: 8px;
+  background: var(--red-bg, #fef2f2);
+  color: var(--red, #7f1d1d);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.sq-delete-failed strong { color: var(--red, #b91c1c); }
+.sq-delete-failed a { color: var(--red, #b91c1c); font-weight: 700; }
+
+/* 短帖队列弹层加宽:共享 writer-dialog 宽 620px 放不下六列表格,
+   只对含队列面板的弹层生效,其他弹层不受影响。 */
+.writer-dialog:has(.short-queue) {
+  width: min(1060px, 94vw);
+}
+
+/* ---- 筛选行 ---- */
+.sq-filters {
+  margin: 8px 0 6px;
+}
+
+.sq-filters button[aria-pressed="true"] {
+  border-color: var(--frame, #c6c8d4);
+  background: var(--tab-on, #ecedf5);
+  color: var(--ink, #23242a);
+  font-weight: 600;
+}
+
+/* ---- 表格容器:纵向可滚,横向窄屏可滚 ---- */
+.sq-tablewrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--frame, #dfe0e7);
+  border-radius: 8px;
+}
+
+/* ---- 标准数据表格:表头吸顶、行列网格线 ---- */
+.sq-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: auto;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink, #23242a);
+}
+
+.sq-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--th-bg, #f4f4f8);
+  color: var(--muted, #676b78);
+  font-size: 12px;
+  font-weight: 650;
+  text-align: left;
+  white-space: nowrap;
+  padding: 7px 10px;
+  border-bottom: 2px solid var(--frame, #dfe0e7);
+  border-right: 1px solid var(--line, #e8e9ee);
+}
+
+.sq-table th:last-child {
+  border-right: 0;
+}
+
+.sq-table td {
+  padding: 8px 10px;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line, #e8e9ee);
+  border-right: 1px solid var(--line, #e8e9ee);
+}
+
+.sq-table td:last-child {
+  border-right: 0;
+}
+
+.sq-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.sq-table tbody tr:hover td {
+  background: var(--hover, #f5f5f9);
+}
+
+/* 斑马纹:隔行浅底,网格里更易跟行 */
+.sq-table tbody tr:nth-child(even) td {
+  background: var(--canvas, #fafafc);
+}
+.sq-table tbody tr:nth-child(even):hover td {
+  background: var(--hover, #f0f0f6);
+}
+
+/* ---- 列型 ---- */
+.sq-title {
+  min-width: 220px;
+}
+
+.sq-title strong {
+  display: block;
+  color: var(--ink, #23242a);
+}
+
+.sq-title small {
+  font-weight: 400;
+  color: var(--muted, #676b78);
+}
+
+.sq-detail {
+  font-size: 12.5px;
+  margin-top: 3px;
+  color: var(--muted, var(--dim, #676b78));
+}
+
+.sq-time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-size: 12.5px;
+}
+
+.sq-actions {
+  font-size: 12.5px;
+  min-width: 96px;
+}
+
+.sq-actions a {
+  display: block;
+  padding: 1px 0;
+  white-space: nowrap;
+}
+
+/* ---- 状态徽章 ---- */
+.sq-status {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line, #dfe0e7);
+  font-size: 12px;
+  white-space: nowrap;
+  width: max-content;
+}
+
+.sq-status--good {
+  background: var(--green-bg, var(--good-bg, #e6f3ec));
+  color: var(--green, var(--good-fg, #226544));
+  border-color: transparent;
+}
+
+.sq-status--bad {
+  background: var(--red-bg, var(--bad-bg, #fadfds));
+  color: var(--red, var(--bad-fg, #9c2b21));
+  border-color: transparent;
+}
+
+.sq-status--wait {
+  background: var(--amber-bg, var(--wait-bg, #fcf0dd));
+  color: var(--amber, var(--wait-fg, #815800));
+  border-color: transparent;
+}
+
+.sq-status--info {
+  background: var(--blue-bg, #e7effb);
+  color: var(--ink, #1559b6);
+  border-color: transparent;
+}
+
+.sq-status--neutral {
+  color: var(--muted, var(--dim, #676b78));
+}
+
+/* 核验不符且删除失败:红底脉冲,最高醒目级 */
+.sq-status--alarm {
+  background: #b91c1c;
+  color: #fff;
+  border-color: transparent;
+  font-weight: 700;
+  animation: sq-alarm-pulse 1.6s ease-in-out infinite;
+}
+@keyframes sq-alarm-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(185, 28, 28, 0.55); }
+  50% { box-shadow: 0 0 0 4px rgba(185, 28, 28, 0); }
+}
+
+/* ---- 行级强调 ---- */
+.sq-row--authorized_elapsed td {
+  background: color-mix(in srgb, var(--red-bg, #fadfds) 35%, transparent);
+}
+.sq-row--delete_failed td:first-child {
+  border-left: 3px solid #b91c1c;
+}
+.sq-row--published_deleted td:first-child {
+  border-left: 3px solid var(--amber, #815800);
+}
+
+/* ---- 分页 ---- */
+.sq-pagenav {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding-top: 8px;
+  margin-top: 8px;
+  border-top: 1px solid var(--line, #e8e9ee);
+  font-size: 13px;
+  color: var(--muted, var(--dim, #676b78));
+}
+
+.sq-pagenav button {
+  border: 1px solid var(--frame, #dfe0e7);
+  background: var(--btn-bg, #fcfcfe);
+  border-radius: 8px;
+  padding: 4px 12px;
+  font-size: 13px;
+  color: var(--ink, #23242a);
+  cursor: pointer;
+}
+
+.sq-pagenav button:hover:not(:disabled) {
+  background: var(--hover, #f3f7fd);
+}
+
+.sq-pagenav button:disabled {
+  color: var(--faint, #a5a5a8);
+  cursor: default;
+}
+
+/* ---- 跨日在途区 ---- */
+.sq-orphans {
+  margin-top: 12px;
+}
+
+.sq-orphans > p {
+  margin: 4px 0 8px;
+  font-size: 12.5px;
+}
+
+.sq-multitask {
+  font-size: 12px;
+}

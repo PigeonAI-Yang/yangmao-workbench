@@ -1,0 +1,24 @@
+@scope (.diagnostics){
+ :scope{font-size:var(--t-meta);line-height:1.45}
+ .tabs{margin-bottom:8px}
+ .diag-list{padding:0 12px 8px}
+ .diag-toolbar{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;padding:8px}
+ .diag-toolbar h2{margin:0;font-size:inherit}
+ .diag-toolbar label{display:flex;align-items:center;gap:6px;color:var(--muted)}
+ .diag-toolbar select{width:auto;max-width:13em}
+ .diag-toolbar>button{margin-inline-start:auto}
+ .diag-table{width:100%;table-layout:fixed;border-collapse:collapse;font-variant-numeric:tabular-nums}
+ .diag-table :is(th,td){padding:5px 8px;text-align:start;overflow-wrap:anywhere;border:1px solid color-mix(in srgb,var(--ink) 14%,var(--panel))}
+ .diag-table th{font-weight:500}
+ .diag-table thead{color:var(--muted)}
+ .diag-table .link-button,.diag-toolbar :is(button,select){font:inherit}
+ .diag-list .pager{flex:none;min-height:32px}
+ .diag-detail{overflow-wrap:anywhere}
+ .diag-detail :is(h3,h4,p){margin:0 0 8px}
+ .diag-detail pre{white-space:pre-wrap}
+ .diag-detail dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px}
+ .diag-detail dt{color:var(--muted)}
+ .diag-detail dd{margin:0}
+ .diag-detail table{width:100%;border-collapse:collapse}
+ .diag-detail table :is(th,td){padding:5px 8px;text-align:start;border-bottom:1px solid var(--line)}
+}

@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "id": "yangmao.reader.pyaireader",
+  "display_name": "PigeonAI Reader",
+  "version": "0.1.0",
+  "kind": "required-reader",
+  "entry": {
+    "command": "uv",
+    "args": ["run", "--project", "{plugin_root}", "python", "-m", "pyaireader.sidecar", "--config", "{plugin_data}/reader.json"],
+    "working_dir": "{plugin_root}"
+  },
+  "capabilities": ["web.read", "evidence.receipt"],
+  "dependencies": {
+    "python": ">=3.11",
+    "uv": ">=0.4",
+    "browser": ["edge", "chrome", "firefox"]
+  },
+  "routes": ["reader.read", "reader.health"],
+  "data_dir": "{data_root}/plugins/yangmao.reader.pyaireader",
+  "uninstall": {
+    "mode": "disable-only",
+    "preserve_data": true
+  },
+  "protocol": {
+    "schema_version": "yangmao.reader.sidecar.v1",
+    "health_path": "/reader.health",
+    "read_path": "/reader.read",
+    "stop_path": "/reader.stop"
+  }
+}

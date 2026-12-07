@@ -1,0 +1,357 @@
+/* 浏览器与窗口分配设置 · 复用 surface.css 黑黄 token（--line/--dim/--gold/--paper）。 */
+
+.br-page {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.br-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.br-top h1 {
+  margin: 0 0 4px;
+  font-size: 20px;
+}
+
+.br-top p {
+  margin: 0;
+  max-width: 70ch;
+}
+
+.br-reload {
+  white-space: nowrap;
+}
+
+/* 已安装浏览器摘要条 */
+.br-engines {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+}
+
+.br-engine {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+}
+
+.br-engine--usable {
+  border-color: #c9b862;
+  background: #f6f4ec;
+}
+
+.br-engine small {
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.br-badge {
+  display: inline-flex;
+  width: max-content;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.br-badge--use {
+  color: var(--gold);
+  border-color: #c9b862;
+}
+
+.br-badge--found {
+  color: var(--dim);
+}
+
+.br-badge--missing {
+  color: #59595b;
+  background: #f4f4f6;
+}
+
+/* 分组 */
+.br-group {
+  display: grid;
+  gap: 8px;
+}
+
+.br-group h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.br-group > .dim {
+  margin: 0;
+}
+
+.br-rows {
+  display: grid;
+  gap: 10px;
+}
+
+/* 业务行卡 */
+.br-row {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+}
+
+.br-row--occupied {
+  border-color: #d8cfa8;
+  background: #faf6ec;
+}
+
+.br-row__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.br-row__name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.br-row__name code {
+  color: var(--dim);
+  font-size: 12px;
+}
+
+/* 状态徽标：占用/已配置/沿用原专窗/未配置 一眼区分 */
+.br-state {
+  display: inline-flex;
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.br-state--occupied {
+  color: #9c2b21;
+  border-color: #e5a79e;
+  background: #f9ecea;
+}
+
+.br-state--configured {
+  color: #226544;
+  border-color: #9fd0ab;
+}
+
+.br-state--existing_profile {
+  color: var(--gold);
+  border-color: #c9b862;
+}
+
+.br-state--not_configured {
+  color: #59595b;
+  border-color: #c9c9cd;
+  background: #f4f4f6;
+}
+
+/* 发布行的「当前专窗 / 目标只锁本稿标签」区分 */
+.br-publish-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  padding: 7px 10px;
+  border: 1px dashed var(--line);
+  border-radius: 5px;
+  font-size: 13px;
+}
+
+/* 表单 */
+.br-row__form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px 14px;
+  align-items: end;
+}
+
+.br-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.br-field > span {
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.br-field select,
+.br-field input {
+  width: 100%;
+}
+
+/* 共享组的 owner 提示：组凭据来自哪条业务 */
+.br-group-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.br-seg {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.br-seg button {
+  border: 0;
+  border-radius: 0;
+  padding: 7px 12px;
+  background: #ffffff;
+}
+
+.br-seg button[aria-pressed="true"] {
+  background: var(--gold);
+  color: #f1f1f2;
+  font-weight: 600;
+}
+
+.br-seg button:disabled {
+  opacity: 0.5;
+}
+
+.br-field--action {
+  align-self: end;
+}
+
+.br-save {
+  background: var(--gold);
+  color: #f1f1f2;
+  border-color: transparent;
+  font-weight: 600;
+}
+
+.br-save:disabled {
+  background: #ffffff;
+  color: var(--dim);
+  border-color: var(--line);
+  font-weight: 400;
+}
+
+.br-warn {
+  color: #9c2b21;
+  font-style: normal;
+  font-size: 13px;
+}
+
+.br-current {
+  margin: 0;
+  font-size: 12px;
+}
+
+/* 行内保存反馈 */
+.br-msg {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 5px;
+  font-size: 13px;
+}
+
+.br-msg--ok {
+  color: #226544;
+  border: 1px solid #9fd0ab;
+  background: #eaf3ec;
+}
+
+.br-msg--err {
+  color: #9c2b21;
+  border: 1px solid #e5a79e;
+  background: #f9ecea;
+}
+
+/* 窄屏：表单改单列 */
+@media (max-width: 720px) {
+  .br-row__form {
+    grid-template-columns: 1fr;
+  }
+
+  .br-top {
+    flex-direction: column;
+  }
+}
+
+/* 默认浏览器与业务指定：一行一个选择，生效结果可回读核对 */
+.br-prefrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+}
+
+.br-prefrow__name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 170px;
+  flex: 1;
+}
+
+.br-prefrow__name code {
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.br-prefrow select {
+  min-width: 170px;
+}
+
+.br-prefrow small {
+  flex-basis: 100%;
+}
+
+/* 最近打开请求表 */
+.br-opens {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.br-opens h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.br-opens .dim {
+  margin: 0;
+}
+
+.br-openstable {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+}
+
+.br-openstable th,
+.br-openstable td {
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  text-align: left;
+}
+
+.br-openstable th {
+  background: var(--paper);
+  font-weight: 600;
+}

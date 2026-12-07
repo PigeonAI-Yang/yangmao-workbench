@@ -1,0 +1,22 @@
+[package]
+name = "yangmao-ops"
+version = "0.1.2"
+edition = "2021"
+
+[dependencies]
+anyhow = "=1.0.104"
+axum = "=0.7.9"
+base64 = "=0.22.1"
+chrono = { version = "=0.4.45", features = ["serde"] }
+form_urlencoded = "=1.2.2"
+flate2 = "=1.1.10"
+rusqlite = { version = "=0.32.1", features = ["bundled", "backup"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "=0.10.9"
+tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "net", "sync", "time"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.61.3", features = ["Win32_System_Com", "Win32_System_Ole", "Win32_System_TaskScheduler", "Win32_System_Variant"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Registry", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_Networking_WinHttp", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Wdk_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+

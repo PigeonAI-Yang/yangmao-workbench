@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "shell-window-controls",
+  "description": "无框壳的最小窗口控制：拖拽移动、最小化、最大化还原、关窗，以及顶栏向壳内核发出重连事件。不含文件、shell 或任意命令权限。顶栏是本地受信页面；远程工作台页面（127.0.0.1:8774）不持有任何宿主能力。",
+  "windows": ["main"],
+  "local": true,
+  "permissions": [
+    "core:window:allow-start-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-start-resize-dragging",
+    "core:event:allow-emit"
+  ]
+}

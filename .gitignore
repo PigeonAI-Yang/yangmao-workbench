@@ -1,0 +1,10 @@
+/target/
+/desktop/target/
+/dist-next/
+/node_modules/
+/stage/
+__pycache__/
+*.pem
+*.pfx
+*.sqlite*
+.env*
