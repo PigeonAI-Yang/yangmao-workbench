@@ -31,8 +31,9 @@ Copy-Item -LiteralPath reader/scripts/reader_preflight.py -Destination "$reader/
 
 # Stage the pinned GitHub runner's CPython without any runner site packages.
 $python = python -c "import sys; assert sys.version_info[:3] == (3, 11, 9) and sys.maxsize > 2**32; print(sys.base_prefix)"
-$pythonFiles = 'python.exe','python3.dll','python311.dll','vcruntime140.dll','vcruntime140_1.dll','LICENSE.txt'
+$pythonFiles = 'python.exe','python3.dll','python311.dll','vcruntime140.dll','vcruntime140_1.dll'
 foreach ($file in $pythonFiles) { Copy-Item -LiteralPath "$python/$file" -Destination $runtime }
+Copy-Item -LiteralPath "$python/LICENSE.txt" -Destination "$runtime/Python-LICENSE.txt"
 Copy-Item -LiteralPath "$python/DLLs" -Destination $runtime -Recurse
 New-Item -ItemType Directory -Path "$runtime/Lib" | Out-Null
 Get-ChildItem -LiteralPath "$python/Lib" | Where-Object {
@@ -48,9 +49,6 @@ Expand-Archive -LiteralPath $uvAsset -DestinationPath "$OutputDir/uv"
 $uv = @(Get-ChildItem -LiteralPath "$OutputDir/uv" -Recurse -Filter uv.exe -File)
 if ($uv.Count -ne 1) { throw 'Expected a single uv executable' }
 Copy-Item -LiteralPath $uv[0].FullName -Destination $runtime
-Get-ChildItem -LiteralPath "$OutputDir/uv" -Recurse -File | Where-Object {
-    $_.Name -match '^(LICENSE|NOTICE)'
-} | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination "$runtime/uv-$($_.Name)" }
 
 $packages = Join-Path $OutputDir 'sidecar-dependencies'
 & "$runtime/uv.exe" pip install --python "$runtime/python.exe" --target $packages --only-binary :all: --require-hashes -r reader/requirements-windows-sidecar.txt
@@ -71,7 +69,9 @@ cargo +1.93.1 metadata --locked --format-version 1 --filter-platform $target |
 cargo +1.93.1 metadata --locked --format-version 1 --filter-platform $target --manifest-path desktop/Cargo.toml --features workbench-next |
     Set-Content -LiteralPath "$OutputDir/metadata-shell.json" -Encoding utf8NoBOM
 python packaging/dependency-notices.py $OutputDir .
-Copy-Item -LiteralPath "$OutputDir/licenses" -Destination "$workbench/third-party-licenses" -Recurse
+$notices = Join-Path $workbench 'third-party'
+Copy-Item -LiteralPath "$OutputDir/licenses" -Destination $notices -Recurse
+Get-ChildItem -LiteralPath packaging/licenses | Copy-Item -Destination $notices -Recurse
 
 python -c "import sys; from pathlib import Path; sys.path.insert(0, 'checks'); from installed import seed; seed(Path(sys.argv[1]))" "$workbench/seed/ops.sqlite3"
 python checks/bundle-verify.py --distribution $bundle --nsis-files "$OutputDir/payload-files.nsh"
