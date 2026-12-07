@@ -3,6 +3,10 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $ProgressPreference = 'SilentlyContinue'
 
+function Copy-RuntimeTree([string]$Source, [string]$Destination, [string[]]$Ignore) {
+    python -c "import shutil, sys; shutil.copytree(sys.argv[1], sys.argv[2], ignore=shutil.ignore_patterns(*sys.argv[3:]))" $Source $Destination @Ignore
+}
+
 Set-Location (Split-Path -Parent $PSScriptRoot)
 if (Test-Path -LiteralPath $OutputDir) { throw 'Distribution output directory must be new' }
 $OutputDir = (New-Item -ItemType Directory -Path $OutputDir).FullName
@@ -34,11 +38,8 @@ $python = python -c "import sys; assert sys.version_info[:3] == (3, 11, 9) and s
 $pythonFiles = 'python.exe','python3.dll','python311.dll','vcruntime140.dll','vcruntime140_1.dll'
 foreach ($file in $pythonFiles) { Copy-Item -LiteralPath "$python/$file" -Destination $runtime }
 Copy-Item -LiteralPath "$python/LICENSE.txt" -Destination "$runtime/Python-LICENSE.txt"
-Copy-Item -LiteralPath "$python/DLLs" -Destination $runtime -Recurse
-New-Item -ItemType Directory -Path "$runtime/Lib" | Out-Null
-Get-ChildItem -LiteralPath "$python/Lib" | Where-Object {
-    $_.Name -notin @('site-packages','__pycache__','test','tkinter','idlelib','ensurepip')
-} | Copy-Item -Destination "$runtime/Lib" -Recurse -Exclude '__pycache__','*.pyc'
+Copy-RuntimeTree "$python/DLLs" "$runtime/DLLs" @('__pycache__','*.pyc')
+Copy-RuntimeTree "$python/Lib" "$runtime/Lib" @('site-packages','__pycache__','*.pyc','test','tests','tkinter','idlelib','ensurepip')
 
 $uvAsset = Join-Path $OutputDir 'uv.zip'
 Invoke-WebRequest 'https://github.com/astral-sh/uv/releases/download/0.10.8/uv-x86_64-pc-windows-msvc.zip' -OutFile $uvAsset
@@ -51,14 +52,21 @@ if ($uv.Count -ne 1) { throw 'Expected a single uv executable' }
 Copy-Item -LiteralPath $uv[0].FullName -Destination $runtime
 
 $packages = Join-Path $OutputDir 'sidecar-dependencies'
-& "$runtime/uv.exe" pip install --python "$runtime/python.exe" --target $packages --only-binary :all: --require-hashes -r reader/requirements-windows-sidecar.txt
-New-Item -ItemType Directory -Path "$runtime/Lib/site-packages" | Out-Null
+& "$runtime/uv.exe" pip install --python "$runtime/python.exe" --target $packages --link-mode copy --only-binary :all: --require-hashes -r reader/requirements-windows-sidecar.txt
 # Wheel-generated command shims refer to the build machine and are not in the installed runtime contract.
-Get-ChildItem -LiteralPath $packages | Where-Object { $_.Name -notin @('bin','Scripts') } |
-    Copy-Item -Destination "$runtime/Lib/site-packages" -Recurse -Exclude '__pycache__','*.pyc'
+$dest = "$runtime/Lib/site-packages"
+New-Item -ItemType Directory -Path $dest | Out-Null
+Get-ChildItem -LiteralPath $packages | Where-Object { $_.Name -notin @('bin','Scripts','__pycache__') -and $_.Extension -ne '.pyc' } |
+    ForEach-Object {
+        if ($_.PSIsContainer) {
+            Copy-RuntimeTree $_.FullName (Join-Path $dest $_.Name) @('__pycache__','*.pyc')
+        } else {
+            Copy-Item -LiteralPath $_.FullName -Destination $dest
+        }
+    }
 
 $webview = Join-Path $redist 'MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
-Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124701' -OutFile $webview
+Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124701' -OutFile $webview -TimeoutSec 180
 $microsoft = Get-AuthenticodeSignature -LiteralPath $webview
 if ($microsoft.Status -ne 'Valid' -or $microsoft.SignerCertificate.Subject -notmatch '(?:^|,\s*)CN=Microsoft Corporation(?:,|$)') {
     throw 'WebView2 redistributable was not signed by Microsoft'
