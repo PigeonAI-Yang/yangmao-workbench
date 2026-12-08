@@ -400,10 +400,13 @@ def _deliver_release(plan, token, origin, update_key, private, sign_asset, asset
     # 先验后发：公开即时回读型源（S3/夹具）走完整公开核验；draft 模型源（GitHub）
     # 走 prepublish_verify 的 digest/大小等价核验——两种形状都在发布动作之前完成，
     # 核验不过则版本对用户不可见。
+    prepublish_gaps = []
     if getattr(origin, "prepublic_readback", True):
         verify_delivery(origin, record)
     else:
-        origin.prepublish_verify(record, raw, manifest, len(asset) if isinstance(asset, bytes) else 0)
+        preverify = origin.prepublish_verify(record, raw, manifest, len(asset) if isinstance(asset, bytes) else 0)
+        if isinstance(preverify, dict):
+            prepublish_gaps = list(preverify.get("gaps") or [])
     batch_check()
     try:
         origin.switch(manifest, token)
@@ -411,7 +414,11 @@ def _deliver_release(plan, token, origin, update_key, private, sign_asset, asset
         verify_delivery(origin, record)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise Unconfirmed(f"未确认索引变更结果：{exc}。请重读原批次，勿另定版本") from exc
-    return {"status": "published", **receipt(origin, record, current=True)}
+    result = {"status": "published", **receipt(origin, record, current=True)}
+    if prepublish_gaps:
+        # 核验期缺口如实落回执（如已发布正文未收敛，display 环节专属收敛）。
+        result["prepublish_gaps"] = prepublish_gaps
+    return result
 
 
 def verified_build(config, batch, plan, receipt_path, *, fixture=False):
