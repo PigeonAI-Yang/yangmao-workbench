@@ -473,16 +473,22 @@ class GitHubReleasesOrigin(PublicOrigin):
             published_resume = rel is not None
         require(rel is not None, f"v{version} 的 draft 不存在，不能发布前核验")
         notes = record["notes"]
+        gaps = []
         if rel.get("body") != notes:
-            # 展示面收敛：Release 正文是签名说明的副本，draft 创建时 body 可能为空
-            # （资产先行的形状）。draft 与已发布两种状态下都 PATCH 收敛到签发内容；
-            # 正文不参与资产核验，只决定 display 死锁是否解开。
-            result = command(self.forge.exe, ["api", "--hostname", "github.com",
-                                              f"repos/{self.repo}/releases/{rel['id']}",
-                                              "--method", "PATCH", "-f", f"body={notes}"])
-            response(result, "收敛 Release 正文到签发说明")
-            rel = self.draft_release(f"v{version}") if not published_resume else self.published_release(f"v{version}")
-            require(rel is not None and rel.get("body") == notes, "Release 正文收敛后回读不一致")
+            if published_resume:
+                # CTO 验收附带条件：已发布 Release 是公开事实，任何写入必须走 display 专属
+                # 环节，不许藏在核验名下。这里只读核验+缺口如实落回执，display 自行收敛。
+                gaps.append("release_body_not_converged")
+            else:
+                # 展示面收敛：draft 尚未公开，正文收敛是发布准备的一部分（draft 创建时
+                # body 可能为空——资产先行的形状）。正文不参与资产核验，只决定 display
+                # 死锁是否解开。
+                result = command(self.forge.exe, ["api", "--hostname", "github.com",
+                                                  f"repos/{self.repo}/releases/{rel['id']}",
+                                                  "--method", "PATCH", "-f", f"body={notes}"])
+                response(result, "收敛 Release 正文到签发说明")
+                rel = self.draft_release(f"v{version}")
+                require(rel is not None and rel.get("body") == notes, "Release 正文收敛后回读不一致")
         assets = self.assets_in(rel)
         expect = [
             (self.asset_name(f"versions/{version}/release.json"), record_bytes),
@@ -505,7 +511,7 @@ class GitHubReleasesOrigin(PublicOrigin):
         require(int(setup_asset.get("size", -1)) == record["size"]
                 and self.digest_of(setup_asset) == record["sha256"],
                 "draft 安装包与发行记录的签名长度/哈希不一致，发布前核验失败")
-        return True
+        return {"verified": True, "gaps": gaps}
 
     # ---- 原子发布：核验齐整后 PATCH draft=false ----
     def switch(self, raw, token):
