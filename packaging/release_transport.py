@@ -31,7 +31,8 @@ def response(result, operation):
         if "Unable to locate credentials" in result.stderr:
             raise Blocked(f"{operation} 缺少凭据", ["AWS runner credentials"])
         raise Blocked(f"{operation} 失败{code}；核对凭据、权限或远端检查后再继续")
-    return json.loads(result.stdout)
+    # DELETE 等空响应体端点返回 None，其余解析 JSON。
+    return json.loads(result.stdout) if result.stdout.strip() else None
 
 
 class GitHub:
@@ -209,6 +210,327 @@ class S3Origin(PublicOrigin):
 
 
 
+class GitHubReleasesOrigin(PublicOrigin):
+    """GitHub Releases 发行源——扁平布局（CTO 2026-12-08 裁决 内部裁决记录）。
+
+    prepublic_readback = False：draft 资产对公开读路径不可见，发布前核验走
+    prepublish_verify（digest/大小），发布后完整公开核验照常。
+
+    布局契约（updates 滚动方案作废）：
+    - 每个版本一个 Release（tag=vX.Y.Z），同时挂扁平名资产 latest.json 与
+      YangmaoWorkbench-Setup-x64.exe。扁平资产本身就是版本化审计对象：
+      versions/<v>/latest.json 与 versions/<v>/<setup> 的读路径都映射到它们，
+      同一份字节不再重复上传；仅 release.json/notes 以 __ 编码资产名存放。
+    - 客户端清单地址 releases/latest/download/latest.json 由 GitHub 的 latest
+      重定向原生命中最新正式 Release；安装包地址 download/vX.Y.Z/扁平名与版本
+      Release 资产天然一致，两个客户端白名单形状同时满足。
+    - 发布原子性：先在 draft Release 上传全部资产并用 GitHub 资产 digest
+      逐件核验，核验全部通过才 PATCH draft=false 发布——不存在半成品可见窗口。
+      已发布的资产不可变：同版本冲突即拒绝，撤版=更高版本号重发（roll-forward）。
+    - draft 不影响 latest 重定向，删除孤儿 draft 不产生任何可见变化。
+    """
+
+    SETUP_FLAT = "YangmaoWorkbench-Setup-x64.exe"
+    prepublic_readback = False
+
+    def __init__(self, config, forge):
+        super().__init__(config["manifest_url"])
+        self.forge = forge
+        repo = config["repo"]
+        expected = f"https://github.com/{repo}/releases/latest/download/latest.json"
+        require(config["manifest_url"] == expected,
+                f"GitHub Releases 发行源的客户端清单地址必须是 {expected}")
+        self.repo = repo
+        # 下载基址：生产固定 github.com；仅离线夹具经 config 注入本地 HTTP 服务器，
+        # 使 url()/read() 的全链形状（含 latest 重定向语义）在夹具内端到端可证。
+        self.download_base = config.get("download_base") or f"https://github.com/{repo}"
+
+    # ---- 逻辑路径 → 公开 URL / 资产文件名 / tag ----
+    def url(self, name):
+        logical = name_ok(name)
+        if logical == "latest.json":
+            # latest 重定向地址：客户端与公开回读共用，永不指向 draft。
+            return f"{self.download_base}/releases/latest/download/latest.json"
+        require(logical.startswith("versions/"), f"发行对象必须在版本目录:{logical}")
+        parts = logical.split("/")
+        require(len(parts) == 3 and re.fullmatch(r"(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}", parts[1]),
+                f"发行对象版本路径无效:{logical}")
+        leaf = parts[2]
+        if leaf in ("latest.json", self.SETUP_FLAT):
+            flat = leaf
+        else:
+            flat = logical.replace("/", "__")
+        return f"{self.download_base}/releases/download/v{parts[1]}/{flat}"
+
+    @classmethod
+    def asset_name(cls, name):
+        logical = name_ok(name)
+        if logical == "latest.json":
+            return "latest.json"
+        parts = logical.split("/")
+        leaf = parts[-1]
+        if len(parts) == 3 and parts[0] == "versions" and leaf in ("latest.json", cls.SETUP_FLAT):
+            return leaf
+        return logical.replace("/", "__")
+
+    @classmethod
+    def logical_name(cls, asset):
+        if asset == "latest.json":
+            return "latest.json"
+        if asset == cls.SETUP_FLAT:
+            return cls.SETUP_FLAT
+        return asset.replace("__", "/")
+
+    @staticmethod
+    def version_of(name):
+        parts = name_ok(name).split("/")
+        require(len(parts) == 3 and parts[0] == "versions", f"发行对象必须在版本目录:{name}")
+        return parts[1]
+
+    # ---- Release 访问：已发布（公开证据面）与 draft（构建面）严格分开 ----
+    def published_release(self, tag):
+        result = command(self.forge.exe, ["api", "--hostname", "github.com",
+                                          f"repos/{self.repo}/releases/tags/{tag}"])
+        if result.returncode and "404" in result.stderr:
+            return None
+        rel = response(result, "读取发行 Release")
+        require(rel.get("draft") is not True, f"Release {tag} 未发布，不能作为公开证据")
+        return rel
+
+    def releases_list(self):
+        return self.forge.api("releases", "--paginate")
+
+    def draft_release(self, tag, create=False):
+        for rel in self.releases_list():
+            if rel.get("tag_name") == tag and rel.get("draft") is True:
+                return rel
+        if not create:
+            return None
+        return self.forge.api("releases", "--method", "POST",
+                              "-f", f"tag_name={tag}", "-f", f"name={tag}",
+                              "-f", "draft=true", "-f", "prerelease=false",
+                              "-F", "generate_release_notes=false")
+
+    def release_for(self, tag, create=False):
+        # 兼容形状：已发布优先，其次 draft；create 只建 draft。
+        published = self.published_release(tag)
+        if published is not None:
+            return published
+        return self.draft_release(tag, create=create)
+
+    def assets_in(self, rel):
+        out = {}
+        for asset in rel.get("assets", []):
+            out[asset["name"]] = asset
+        return out
+
+    def draft_asset(self, name):
+        version = self.version_of(name)
+        rel = self.draft_release(f"v{version}")
+        if rel is None:
+            return None, None
+        return rel, self.assets_in(rel).get(self.asset_name(name))
+
+    def published_asset(self, name):
+        if name_ok(name) == "latest.json":
+            return None
+        version = self.version_of(name)
+        rel = self.published_release(f"v{version}")
+        if rel is None:
+            return None
+        return self.assets_in(rel).get(self.asset_name(name))
+
+    # ---- 读路径：一律走公开地址，draft 内容不出现在读路径里 ----
+    def read(self, name, limit):
+        logical = name_ok(name)
+        if logical == "latest.json":
+            url = self.url(logical)
+        else:
+            asset = self.published_asset(logical)
+            if asset is None:
+                return None
+            url = asset.get("browser_download_url") or self.url(logical)
+        req = Request(url, headers={"Cache-Control": "no-cache", "Accept-Encoding": "identity"})
+        try:
+            stream = build_opener().open(req, timeout=15)
+        except HTTPError as exc:
+            if exc.code == 404:
+                return None
+            raise Blocked(f"公开发行地址 {logical} 回读失败:HTTP {exc.code}") from exc
+        with stream:
+            require(stream.status == 200, f"公开发行地址 {logical} 未返回 200")
+            raw = stream.read(limit + 1)
+            require(len(raw) <= limit, f"公开发行文件 {logical} 超出大小限制")
+            return raw
+
+    def package_hash(self, name, expected_size):
+        require(type(expected_size) is int and 0 < expected_size <= SETUP_LIMIT, "签名包大小无效")
+        asset = self.published_asset(name)
+        require(asset is not None, "公开发行地址找不到安装包")
+        req = Request(asset.get("browser_download_url") or self.url(name),
+                      headers={"Cache-Control": "no-cache", "Accept-Encoding": "identity"})
+        with build_opener().open(req, timeout=60) as stream:
+            require(stream.status == 200, "公开安装包未返回 200")
+            size, sha = 0, hashlib.sha256()
+            while chunk := stream.read(1024 * 1024):
+                size += len(chunk)
+                require(size <= expected_size, "公开安装包超出签名长度")
+                sha.update(chunk)
+            require(size == expected_size, "公开安装包长度不足签名长度")
+            return size, sha.hexdigest()
+
+    def source_read(self, name, limit):
+        raw = self.read(name, limit)
+        return raw, None if raw is None else hashlib.sha256(raw).hexdigest()
+
+    def index(self):
+        raw, token = self.source_read("latest.json", MAX_MANIFEST)
+        return raw, token
+
+    # ---- 写路径：只写 draft，逐件 digest 核验 ----
+    def upload(self, release, filename, file_path, content_type):
+        from urllib.parse import quote
+
+        endpoint = f"repos/{self.repo}/releases/{release['id']}/assets?name={quote(filename)}"
+        result = command(self.forge.exe, ["api", "--hostname", "upload.github.com", endpoint,
+                                          "--method", "POST",
+                                          "-H", f"Content-Type: {content_type}",
+                                          "--input", str(file_path)])
+        if result.returncode and "already_exists" in result.stderr:
+            return None
+        return response(result, "上传发行资产")
+
+    @staticmethod
+    def digest_of(asset):
+        digest = asset.get("digest") or ""
+        if digest.startswith("sha256:"):
+            return digest.split(":", 1)[1]
+        return None
+
+    def verify_uploaded(self, asset, data, size):
+        require(int(asset.get("size", -1)) == size, f"上传资产 {asset['name']} 大小核验失败")
+        remote = self.digest_of(asset)
+        require(remote == hashlib.sha256(data).hexdigest(),
+                f"上传资产 {asset['name']} 的 GitHub digest 与本地 SHA-256 不一致")
+        return True
+
+    def create(self, name, body, content_type):
+        # 扁平模型下不可变对象=版本 Release 的资产。draft 内容只对 draft 可见，
+        # 已发布资产冲突即拒绝（永不覆盖）；draft 内同名资产内容不一致先删后传。
+        logical = name_ok(name)
+        require(logical != "latest.json",
+                "latest.json 不能脱离版本目录创建——走 versions/<v>/latest.json（它映射到同一扁平资产）")
+        data = body if isinstance(body, bytes) else Path(body).read_bytes()
+        filename = self.asset_name(logical)
+        published_asset = self.published_asset(logical)
+        if published_asset is not None:
+            # 已发布资产不可变：内容必须逐字节一致，否则同版本冲突拒绝。
+            current = self.read(logical, SETUP_LIMIT)
+            require(current == data, f"同名发行文件内容冲突:{logical}")
+            return
+        version = self.version_of(logical)
+        rel = self.draft_release(f"v{version}", create=True)
+        require(rel.get("draft") is True, f"v{version} 已发布，不能再写入资产")
+        existing = self.assets_in(rel).get(filename)
+        if existing is not None:
+            if int(existing.get("size", -1)) == len(data) and self.digest_of(existing) == hashlib.sha256(data).hexdigest():
+                return
+            result = command(self.forge.exe, ["api", "--hostname", "github.com",
+                                              f"repos/{self.repo}/releases/assets/{existing['id']}",
+                                              "--method", "DELETE"])
+            response(result, "替换 draft 内不一致资产(删除)")
+        with TemporaryDirectory(prefix="workbench-gh-asset-") as tmp:
+            file = Path(tmp) / "asset"
+            file.write_bytes(data)
+            uploaded = self.upload(rel, filename, file, content_type)
+            require(uploaded is not None, f"上传 {filename} 后回读冲突;请重读原批次")
+            self.verify_uploaded(uploaded, data, len(data))
+        # 上传响应核验之外再从 draft 资产清单回读一次（防上传响应失真）。
+        rel2 = self.draft_release(f"v{version}")
+        require(rel2 is not None, "draft Release 上传后消失")
+        asset2 = self.assets_in(rel2).get(filename)
+        require(asset2 is not None, f"draft 资产清单回读不到 {filename}")
+        self.verify_uploaded(asset2, data, len(data))
+
+    def prepublish_verify(self, record, record_bytes, manifest_bytes, asset_bytes_size):
+        """发布前核验（draft 侧等价物）：四件必备资产全部在位，大小与 GitHub digest
+        逐件等于签发内容。全部通过才允许 PATCH 发布——'先验后发'在 draft 模型下的实现，
+        核验证据是 GitHub 服务端计算的资产 digest 与大小，不读 draft 内容字节。
+        record_bytes 须为写入 release.json 的确切签名封套字节（ECDSA 签名随机化不可重建）。
+        """
+        version = record["version"]
+        draft = self.draft_release(f"v{version}")
+        require(draft is not None, f"v{version} 的 draft 不存在，不能发布前核验")
+        assets = self.assets_in(draft)
+        expect = [
+            (self.asset_name(f"versions/{version}/release.json"), record_bytes),
+            (self.asset_name(f"versions/{version}/notes.zh-CN.txt"), record["notes"].encode("utf-8")),
+            (self.asset_name(f"versions/{version}/latest.json"), manifest_bytes),
+        ]
+        missing = []
+        for filename, data in expect:
+            asset = assets.get(filename)
+            if asset is None:
+                missing.append(filename)
+                continue
+            if data is not None:
+                require(int(asset.get("size", -1)) == len(data)
+                        and self.digest_of(asset) == hashlib.sha256(data).hexdigest(),
+                        f"draft 资产 {filename} 与签发内容不一致，发布前核验失败")
+        require(not missing, f"draft 缺少必备资产：{missing}")
+        setup_asset = assets.get(self.SETUP_FLAT)
+        require(setup_asset is not None, "draft 缺少安装包资产，不许发布半成品")
+        require(int(setup_asset.get("size", -1)) == record["size"]
+                and self.digest_of(setup_asset) == record["sha256"],
+                "draft 安装包与发行记录的签名长度/哈希不一致，发布前核验失败")
+        return True
+
+    # ---- 原子发布：核验齐整后 PATCH draft=false ----
+    def switch(self, raw, token):
+        # raw = 本版签名清单字节。token 在新模型下无对应物（无可变索引需并发防护），
+        # 保留接口形状；原子性由 draft→published 的单次 PATCH 承担。
+        manifest = json.loads(raw.decode("utf-8"))
+        payload = (json.loads(base64.b64decode(manifest["payload_base64"]).decode("utf-8"))
+                   if "payload_base64" in manifest else manifest)
+        version = payload["version"]
+        tag = f"v{version}"
+        rel = self.published_release(tag)
+        if rel is not None:
+            # 幂等：已发布时只核验，不重复发布。
+            visible = self.read(f"versions/{version}/latest.json", MAX_MANIFEST)
+            require(visible == raw, f"v{version} 已发布但清单内容不一致，拒绝覆盖")
+            return
+        draft = self.draft_release(tag)
+        require(draft is not None, f"找不到 {tag} 的待发布 draft；先完成资产上传核验")
+        assets = self.assets_in(draft)
+        expected = {self.asset_name(f"versions/{version}/latest.json"),
+                    self.asset_name(f"versions/{version}/{self.SETUP_FLAT}"),
+                    f"versions__{version}__release.json",
+                    f"versions__{version}__notes.zh-CN.txt"}
+        present = set(assets) & expected
+        require(present == expected,
+                f"{tag} draft 资产不齐：缺少 {sorted(expected - present)}，不许发布半成品")
+        # 关键资产 digest 终核：latest.json 必须逐字节等于本次签名清单。
+        latest_asset = assets["latest.json"]
+        require(int(latest_asset.get("size", -1)) == len(raw)
+                and self.digest_of(latest_asset) == hashlib.sha256(raw).hexdigest(),
+                "draft 内 latest.json 与本次签名清单不一致，拒绝发布")
+        result = command(self.forge.exe, ["api", "--hostname", "github.com",
+                                          f"repos/{self.repo}/releases/{draft['id']}",
+                                          "--method", "PATCH", "-f", "draft=false"])
+        rel2 = response(result, "发布版本 Release(原子切换)")
+        require(rel2.get("draft") is False, "GitHub 未确认发布状态")
+        # 发布后实证：客户端 latest 重定向必须已指向本版。
+        visible = self.read("latest.json", MAX_MANIFEST)
+        require(visible == raw, "发布后客户端 latest 重定向尚未指向本版清单")
+
+    def write_pointer(self, name, raw, token):
+        require(name == "latest.json", "GitHub Releases 发行源只切换 latest.json 索引")
+        raise Blocked("扁平布局下不存在可变索引指针；latest.json 随版本 Release 原子发布（走 switch）。")
+
+
+
+
 class GitHubDisplay:
     def __init__(self, forge):
         self.forge = forge
@@ -332,6 +654,8 @@ class FixtureForge:
 
 
 class FixtureOrigin(PublicOrigin):
+    prepublic_readback = True
+
     def __init__(self, manifest_url):
         super().__init__(manifest_url)
         self.objects = {}

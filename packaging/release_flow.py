@@ -297,11 +297,18 @@ def prepare(batch, config, forge, origin, update_key):
     index, index_token = origin.index()
     past = history(origin, update_key, index)
     visible_version = past[0]["version"] if past else None
-    revoked, _ = withdrawn(origin, update_key)
+    revoked, _ = withdrawn(origin, update_key, index=index)
     marked = {row["revoked"] for row in revoked["entries"]}
     if visible_version in marked:
         raise Blocked("当前问题版的撤回尚待回读；先续办原撤回任务")
-    if revoked["peak"] is not None and version(revoked["peak"]) > version(visible_version):
+    # 撤回重定基：被撤版本的代码仍在 main 里（撤回是分发事件不是代码回退），
+    # 覆盖率基线必须取撤回峰值的快照，否则曾随被撤版本发布的提交会被当成未验收新提交。
+    # 两种触发形状：可变指针世界的 peak 高于可见版；roll-forward 世界的可见版本身
+    # 携带 withdrawal 元数据（其版本号高于峰值，单纯比版本号会漏判）。
+    visible_meta = past[0].get("withdrawal") if past else None
+    rebase = revoked["peak"] is not None and (
+        version(revoked["peak"]) > version(visible_version) or isinstance(visible_meta, dict))
+    if rebase:
         peak = read_release(origin, update_key, revoked["peak"])
         past = history(origin, update_key, wire(peak["manifest"]))
     fingerprint = content_id(batch)
@@ -321,7 +328,14 @@ def prepare(batch, config, forge, origin, update_key):
     level = max(KIND[r["kind"]] for r in batch["requests"])
     if level == 0:
         return {"status": "no_desktop_release", "published": False, "snapshot": batch["snapshot"]}, index_token
-    release = bump(old["version"], level) if old else config["initial_version"]
+    # 版本号必须高于全链已存在的一切版本：roll-forward 撤回后链头（重发版）高于
+    # 重定基后的 old（被撤峰值），只按 old 递升会与已占用的重发版本号冲突。
+    if old:
+        floor = max(version(old["version"]), version(visible_version)) if visible_version else version(old["version"])
+        release_version = bump(".".join(str(x) for x in floor), level)
+    else:
+        release_version = config["initial_version"]
+    release = release_version
     version(release)
     return {"status": "candidate", "batch": batch["batch"], "version": release, "published": False, "merged": True,
             "previous": old["version"] if old else None, "snapshot": batch["snapshot"], "requests": covered,
@@ -345,6 +359,15 @@ def publish(batch, plan, token, origin, update_key, private, sign_asset, asset, 
     if missing:
         raise Blocked("缺少本次打包或发行授权", missing)
     check_expiry(batch)
+    return _deliver_release(plan, token, origin, update_key, private, sign_asset, asset, asset_name,
+                            batch_check=lambda: check_expiry(batch))
+
+
+def _deliver_release(plan, token, origin, update_key, private, sign_asset, asset, asset_name, batch_check):
+    """发布写路径的唯一实现：版本记录→清单/说明/安装包写入→发布前核验→原子切换→公开核验。
+    publish（常规发行）与 withdrawal（roll-forward 重发）共用，保证两路的核验顺序与
+    幂等续办语义完全一致。batch_check 在每次不可逆动作前复核批次/任务时限。
+    """
     name = f"versions/{plan['version']}/{asset_name}"
     # This signs the pre-existing artifact; the release flow never runs packaging commands.
     envelope = sign_asset(origin.url(name), plan["notes"])
@@ -363,19 +386,28 @@ def publish(batch, plan, token, origin, update_key, private, sign_asset, asset, 
         raw = wire(signer.seal(private, {**common, "manifest": envelope}))
         require(len(raw) <= MAX_META, "版本记录超出大小限制")
         origin.create(record_path, raw, "application/json")
-    record = read_release(origin, update_key, plan["version"])
+        # 新写入：draft 模型源公开读路径还回读不到——解析刚写入的封套字节，
+        # 字段一致性照常校验；公开证据核验（verify_delivery）在原子发布后照常进行。
+        record = json.loads(base64.b64decode(json.loads(raw.decode("utf-8"))["payload_base64"]).decode("utf-8"))
+    else:
+        # 续办/幂等：版本记录已发布可公开回读，走完整 read_release 链。
+        record = read_release(origin, update_key, plan["version"])
     require({k: v for k, v in record.items() if k != "manifest"} == common, "同版本已经绑定不同提交或文件，拒绝覆盖")
     manifest = wire(record["manifest"])
     origin.create(f"{root}/notes.zh-CN.txt", plan["notes"].encode("utf-8"), "text/plain; charset=utf-8")
     origin.create(f"{root}/latest.json", manifest, "application/json")
     origin.create(name, asset, "application/octet-stream")
-    verify_delivery(origin, record)
-    check_expiry(batch)
+    # 先验后发：公开即时回读型源（S3/夹具）走完整公开核验；draft 模型源（GitHub）
+    # 走 prepublish_verify 的 digest/大小等价核验——两种形状都在发布动作之前完成，
+    # 核验不过则版本对用户不可见。
+    if getattr(origin, "prepublic_readback", True):
+        verify_delivery(origin, record)
+    else:
+        origin.prepublish_verify(record, raw, manifest, len(asset) if isinstance(asset, bytes) else 0)
+    batch_check()
     try:
         origin.switch(manifest, token)
-        visible, _ = origin.index()
-        require(visible == manifest, "索引写入后公开地址尚未确认")
-        opened(update_key, visible, MAX_MANIFEST)
+        opened(update_key, manifest, MAX_MANIFEST)
         verify_delivery(origin, record)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise Unconfirmed(f"未确认索引变更结果：{exc}。请重读原批次，勿另定版本") from exc
@@ -442,7 +474,7 @@ def locked(path):
 
 
 def main():
-    from release_transport import GitHub, FixtureForge, S3Origin, FixtureOrigin
+    from release_transport import GitHub, FixtureForge, S3Origin, FixtureOrigin, GitHubReleasesOrigin
 
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
@@ -509,9 +541,13 @@ def main():
                     raise Blocked("缺少本次合入授权", missing)
                 outcome = merge(batch, GitHub(config["repo"]))
             else:
+                use_github = config.get("origin") == "github" or (
+                    not config.get("bucket") and "github.com" in str(config.get("manifest_url") or ""))
                 prerequisites = {"--lock": args.lock, "manifest_url": config.get("manifest_url"),
-                                 "update_public_key": config.get("update_public_key"), "bucket": config.get("bucket"),
-                                 "prefix": config.get("prefix"), "region": config.get("region")}
+                                 "update_public_key": config.get("update_public_key")}
+                if not use_github:
+                    prerequisites.update({"bucket": config.get("bucket"),
+                                          "prefix": config.get("prefix"), "region": config.get("region")})
                 if args.action == "publish":
                     prerequisites.update({"--key": args.key, "--bundle": args.bundle, "--setup": args.setup,
                                           "--build-receipt": args.build_receipt,
@@ -521,7 +557,10 @@ def main():
                 update_key = public(config["update_public_key"])
                 require(control.public_numbers() != update_key.public_numbers(), "授权签名与客户端发行公钥必须分开")
                 forge = GitHub(config["repo"])
-                origin = S3Origin(config)
+                # 发行源定案(站长 12-07):GitHub Releases,不要 S3。config.origin="github"
+                # 或未配 bucket 且 manifest_url 指向 github.com 时走 GitHub 适配器;
+                # S3Origin 保留为适配器不回撤。
+                origin = GitHubReleasesOrigin(config, forge) if use_github else S3Origin(config)
                 with locked(args.lock):
                     outcome, token = prepare(batch, config, forge, origin, update_key)
                     if args.action == "publish" and outcome["status"] == "candidate":
