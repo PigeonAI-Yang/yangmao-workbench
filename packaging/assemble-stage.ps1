@@ -44,10 +44,36 @@ if (Test-Path -LiteralPath (Join-Path $dist "assets")) {
 }
 
 # 5) 文档树 / 初始库 / 插件 / 运行时 —— 均为发行负责人运维件,校验存在与文档硬条件,不伪造内容
+# Reader 属快照内构件不是运维件:源码就在发行快照 reader/,按文档既定布局
+# 拷进 workbench/plugins/yangmao.reader.pyaireader/<reader_version>/ ——
+# 文档原句「Reader 的 plugin.json、src/、scripts/reader_preflight.py 和 LICENSE 放在 workbench/plugins/yangmao.reader.pyaireader/0.1.0/」,
+# 运行时加载(plugin_host.rs 按 id/version 拼路径)与 bundle-verify 发行校验同一形状。
+$readerSrc = Join-Path $src "reader"
+$readerManifest = Join-Path $readerSrc "plugin.json"
+if (-not (Test-Path -LiteralPath $readerManifest)) { throw "快照内缺少 Reader 发行清单: $readerManifest" }
+$manifestJson = Get-Content -LiteralPath $readerManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+$readerVersionActual = [string]$manifestJson.version
+if ($readerVersionActual -ne $ReaderVersion) { throw "快照内 Reader 版本 $readerVersionActual 与 bundle 绑定 $ReaderVersion 不符——按文档『实际版本以定版记录为准』请先核对定版" }
+$readerDir = Join-Path $wb "plugins\yangmao.reader.pyaireader\$ReaderVersion"
+New-Item -ItemType Directory -Force -Path $readerDir | Out-Null
+foreach ($item in @("plugin.json", "src", "scripts", "LICENSE")) {
+  $origin = Join-Path $readerSrc $item
+  if (-not (Test-Path -LiteralPath $origin)) { throw "快照内 Reader 发行件缺失: $origin" }
+  Copy-Item -LiteralPath $origin -Destination $readerDir -Recurse -Force
+}
+
+# update.json —— 文档既定布局「packaging/update.json(复制为 update.json)」,
+# 快照内就是生产清单地址(packaging/update.json 由发行维护人值守),复制进包让自动更新链可实证;
+# 缺省不生成则宿主如实报 unconfigured(文档「第一次启用更新前」)。
+$updateJsonSrc = Join-Path $src "packaging\update.json"
+if (Test-Path -LiteralPath $updateJsonSrc) {
+  Copy-Item -LiteralPath $updateJsonSrc -Destination (Join-Path $wb "update.json") -Force
+}
+
+# 5) 文档树 / 初始库 / 运行时 —— 均为发行负责人运维件,校验存在与文档硬条件,不伪造内容
 $required = @(
   (Join-Path $wb "site\docs\operations"),
   (Join-Path $wb "seed\ops.sqlite3"),
-  (Join-Path $wb "plugins\yangmao.reader.pyaireader"),
   (Join-Path $wb "runtime\python.exe"),
   (Join-Path $Stage "redist\MicrosoftEdgeWebView2RuntimeInstallerX64.exe")
 )
@@ -64,15 +90,7 @@ foreach ($sidecar in @("$seed-wal", "$seed-shm", "$seed-journal")) {
 $integrity = (& python -c "import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); r=db.execute('PRAGMA integrity_check').fetchone(); print(r[0] if r else 'FAIL')" $seed 2>&1 | Out-String).Trim()
 if ($LASTEXITCODE -ne 0 -or $integrity -ne 'ok') { throw "初始库完整性检查未通过: $integrity" }
 
-# 5b) Reader 发行目录文档形状:plugin.json + src/ + scripts/reader_preflight.py
-$readerDir = Join-Path $wb "plugins\yangmao.reader.pyaireader"
-$readerMissing = @()
-if (-not (Test-Path -LiteralPath (Join-Path $readerDir "plugin.json"))) { $readerMissing += 'plugin.json' }
-if (-not (Test-Path -LiteralPath (Join-Path $readerDir "src"))) { $readerMissing += 'src/' }
-if (-not (Test-Path -LiteralPath (Join-Path $readerDir "scripts\reader_preflight.py"))) { $readerMissing += 'scripts/reader_preflight.py' }
-if ($readerMissing.Count -gt 0) {
-  throw ("Reader 发行目录形状不符文档(缺 " + ($readerMissing -join ', ') + "): $readerDir")
-}
+# 5b) Reader 形状校验并入上方拷贝段——版本化布局在拷贝时即校验,bundle-verify 做发行级严格校验,不孪生两套形状。
 
 # 5c) runtime 文档硬条件:python.exe 在 runtime 根目录(上一步已校验),且不能只放单独 python.exe——至少要有 Lib 或 DLLs 痕迹证明是可迁移运行时
 if (-not (Test-Path -LiteralPath (Join-Path $wb "runtime\Lib")) -and -not (Test-Path -LiteralPath (Join-Path $wb "runtime\DLLs"))) {
