@@ -300,16 +300,19 @@ class GitHubReleasesOrigin(PublicOrigin):
     def releases_list(self):
         return self.forge.api("releases", "--paginate")
 
-    def draft_release(self, tag, create=False):
+    def draft_release(self, tag, create=False, notes=None):
         for rel in self.releases_list():
             if rel.get("tag_name") == tag and rel.get("draft") is True:
                 return rel
         if not create:
             return None
-        return self.forge.api("releases", "--method", "POST",
-                              "-f", f"tag_name={tag}", "-f", f"name={tag}",
-                              "-f", "draft=true", "-f", "prerelease=false",
-                              "-F", "generate_release_notes=false")
+        args = ["releases", "--method", "POST",
+                "-f", f"tag_name={tag}", "-f", f"name={tag}",
+                "-F", "draft=true", "-F", "prerelease=false",
+                "-F", "generate_release_notes=false"]
+        if notes is not None:
+            args += ["-f", f"body={notes}"]
+        return self.forge.api(*args)
 
     def release_for(self, tag, create=False):
         # 兼容形状：已发布优先，其次 draft；create 只建 draft。
@@ -392,7 +395,7 @@ class GitHubReleasesOrigin(PublicOrigin):
         from urllib.parse import quote
 
         endpoint = f"repos/{self.repo}/releases/{release['id']}/assets?name={quote(filename)}"
-        result = command(self.forge.exe, ["api", "--hostname", "upload.github.com", endpoint,
+        result = command(self.forge.exe, ["api", "--hostname", "uploads.github.com", endpoint,
                                           "--method", "POST",
                                           "-H", f"Content-Type: {content_type}",
                                           "--input", str(file_path)])
@@ -460,8 +463,27 @@ class GitHubReleasesOrigin(PublicOrigin):
         """
         version = record["version"]
         draft = self.draft_release(f"v{version}")
-        require(draft is not None, f"v{version} 的 draft 不存在，不能发布前核验")
-        assets = self.assets_in(draft)
+        rel = draft
+        published_resume = False
+        if rel is None:
+            # 续办形状：上一跑在原子发布后、display 之前中断，draft 已转 published。
+            # 资产不可变（create 对已发布资产走逐字节一致短路），同一 digest/大小核验面
+            # 对已发布资产完全等价——核验证据仍是 GitHub 服务端 digest，不读内容字节。
+            rel = self.published_release(f"v{version}")
+            published_resume = rel is not None
+        require(rel is not None, f"v{version} 的 draft 不存在，不能发布前核验")
+        notes = record["notes"]
+        if rel.get("body") != notes:
+            # 展示面收敛：Release 正文是签名说明的副本，draft 创建时 body 可能为空
+            # （资产先行的形状）。draft 与已发布两种状态下都 PATCH 收敛到签发内容；
+            # 正文不参与资产核验，只决定 display 死锁是否解开。
+            result = command(self.forge.exe, ["api", "--hostname", "github.com",
+                                              f"repos/{self.repo}/releases/{rel['id']}",
+                                              "--method", "PATCH", "-f", f"body={notes}"])
+            response(result, "收敛 Release 正文到签发说明")
+            rel = self.draft_release(f"v{version}") if not published_resume else self.published_release(f"v{version}")
+            require(rel is not None and rel.get("body") == notes, "Release 正文收敛后回读不一致")
+        assets = self.assets_in(rel)
         expect = [
             (self.asset_name(f"versions/{version}/release.json"), record_bytes),
             (self.asset_name(f"versions/{version}/notes.zh-CN.txt"), record["notes"].encode("utf-8")),
@@ -517,7 +539,8 @@ class GitHubReleasesOrigin(PublicOrigin):
                 "draft 内 latest.json 与本次签名清单不一致，拒绝发布")
         result = command(self.forge.exe, ["api", "--hostname", "github.com",
                                           f"repos/{self.repo}/releases/{draft['id']}",
-                                          "--method", "PATCH", "-f", "draft=false"])
+                                          "--method", "PATCH", "-F", "draft=false",
+                                          "-f", "make_latest=true"])
         rel2 = response(result, "发布版本 Release(原子切换)")
         require(rel2.get("draft") is False, "GitHub 未确认发布状态")
         # 发布后实证：客户端 latest 重定向必须已指向本版。
