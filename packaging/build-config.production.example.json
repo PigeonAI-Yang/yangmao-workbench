@@ -1,0 +1,188 @@
+{
+  "comment": "生产 build-config 样板(2026-12-07 修订,对照 workbench-windows-install.md「发行输入与命令/签名更新与确认重启」逐条)。发行负责人把 paths 段改成 runner 实值后置于受控目录;步骤 argv 禁用 shell 拼接,PowerShell 步骤一律 -File 调脚本。签名步骤 notify_on_timeout 与显式超时是硬契约(release_build.validate_step 强制)。构建器不负责的三件运维件按文档落点:①构建宿主前发行负责人在构建终端设置 YANGMAO_UPDATE_PUBLIC_KEY_BASE64(文档「签名更新与确认重启」,公钥由发行签发环境导出一行交付);②workbench/update.json(可信 HTTPS 清单地址)由发行负责人预置进暂存布局,构建器不生成,缺省则宿主如实报 unconfigured;③seed/插件/runtime/redist/文档树由发行负责人就位,assemble-stage 只校验存在与文档硬条件(seed 无 WAL/SHM+integrity_check ok、Reader plugin.json/src/reader_preflight.py 形状、runtime 含 Lib/DLLs)不伪造内容。",
+  "paths": {
+    "comment": "说明段,构建器不直接消费——真实路径写进步骤 argv 或脚本参数。",
+    "source_tree": "<发行仓库本地 checkout 路径>  (构建只从 {snapshot} 的干净 checkout 取件,不用工作树)",
+    "git": "git",
+    "cargo": "cargo",
+    "npm": "npm.cmd",
+    "makensis": "makensis.exe",
+    "signtool": "C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe",
+    "bundle_verify": "checks/bundle-verify.py",
+    "nsi": "packaging/workbench.nsi"
+  },
+  "steps": [
+    {
+      "name": "checkout-snapshot",
+      "comment": "从确切 main 快照导出干净源到 {stage}/src——对应文档『从确切提交交付现有 Windows 发行输入』",
+      "argv": [
+        "git",
+        "-C",
+        "<内部路径已净化>",
+        "archive",
+        "{snapshot}",
+        "-o",
+        "{stage}/src.tar"
+      ],
+      "timeout_seconds": 600,
+      "outputs": [
+        "{stage}/src.tar"
+      ]
+    },
+    {
+      "name": "extract-snapshot",
+      "argv": [
+        "tar",
+        "-xf",
+        "{stage}/src.tar",
+        "-C",
+        "{stage}/src"
+      ],
+      "timeout_seconds": 300,
+      "outputs": []
+    },
+    {
+      "name": "build-host",
+      "comment": "宿主 Release x64——文档命令逐字",
+      "argv": [
+        "cargo",
+        "build",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "--bin",
+        "yangmao-ops",
+        "--manifest-path",
+        "{stage}/src/Cargo.toml"
+      ],
+      "timeout_seconds": 7200,
+      "outputs": [
+        "{stage}/src/target/x86_64-pc-windows-msvc/release/yangmao-ops.exe"
+      ]
+    },
+    {
+      "name": "build-shell",
+      "comment": "桌面壳 Release x64——文档命令逐字",
+      "argv": [
+        "cargo",
+        "build",
+        "--locked",
+        "--release",
+        "--target",
+        "x86_64-pc-windows-msvc",
+        "--manifest-path",
+        "{stage}/src/desktop/Cargo.toml",
+        "--features",
+        "workbench-next"
+      ],
+      "timeout_seconds": 7200,
+      "outputs": [
+        "{stage}/src/desktop/target/x86_64-pc-windows-msvc/release/yangmao-ops-shell.exe"
+      ]
+    },
+    {
+      "name": "build-ui",
+      "comment": "前端 dist-next——UI 团队工作树产物路径由发行负责人实配",
+      "argv": [
+        "npm.cmd",
+        "run",
+        "build:next",
+        "--prefix",
+        "{stage}/src"
+      ],
+      "timeout_seconds": 1800,
+      "outputs": []
+    },
+    {
+      "name": "assemble-stage",
+      "comment": "按文档暂存布局拼装:双 exe/bundle.json/update.json/assets/site/docs/seed/plugins/runtime/redist",
+      "argv": [
+        "powershell",
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "{stage}/src/packaging/assemble-stage.ps1",
+        "-Stage",
+        "{stage}",
+        "-Version",
+        "{version}"
+      ],
+      "timeout_seconds": 1800,
+      "outputs": [
+        "{stage}/workbench/bundle.json"
+      ]
+    },
+    {
+      "name": "sign-exes",
+      "comment": "先为可执行件签名,避免生成文件清单后再修改内容(文档原文纪律)。signtool 包装脚本负责弹窗通知契约:超时立即通知 CEO computer-use 通道(窗口标题/按钮语义/证书指纹/坐标线索)。",
+      "argv": [
+        "powershell",
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "{stage}/src/packaging/sign-exes.ps1",
+        "-Stage",
+        "{stage}"
+      ],
+      "timeout_seconds": 900,
+      "notify_on_timeout": true,
+      "outputs": []
+    },
+    {
+      "name": "bundle-verify",
+      "argv": [
+        "python",
+        "{stage}/src/checks/bundle-verify.py",
+        "--distribution",
+        "{stage}",
+        "--nsis-files",
+        "{stage}/payload-files.nsh"
+      ],
+      "timeout_seconds": 600,
+      "outputs": [
+        "{stage}/payload-files.nsh"
+      ]
+    },
+    {
+      "name": "makensis",
+      "argv": [
+        "makensis.exe",
+        "/DINPUT_ROOT={stage}",
+        "/DINVENTORY={stage}/payload-files.nsh",
+        "/DOUTPUT_EXE={stage}/YangmaoWorkbench-Setup-x64.exe",
+        "{stage}/src/packaging/workbench.nsi"
+      ],
+      "timeout_seconds": 1200,
+      "outputs": [
+        "{stage}/YangmaoWorkbench-Setup-x64.exe"
+      ]
+    },
+    {
+      "name": "sign-setup",
+      "comment": "最终 Setup 签名,签名后不再修改内容(文档原文纪律)——receipt 的 sha256 必须签后算",
+      "argv": [
+        "powershell",
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "{stage}/src/packaging/sign-exes.ps1",
+        "-Stage",
+        "{stage}",
+        "-Setup"
+      ],
+      "timeout_seconds": 900,
+      "notify_on_timeout": true,
+      "outputs": []
+    }
+  ],
+  "receipt": {
+    "setup": "{stage}/YangmaoWorkbench-Setup-x64.exe",
+    "bundle": "{stage}/workbench/bundle.json",
+    "authenticode_verified": true,
+    "comment": "rollback_evidence 由缺口 5 端到端回退演练另行产出后填入,编排器只透传不伪造"
+  }
+}

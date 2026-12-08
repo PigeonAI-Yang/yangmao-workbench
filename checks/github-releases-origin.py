@@ -1,0 +1,259 @@
+# -*- coding: utf-8 -*-
+"""Offline fixture proving GitHubReleasesOrigin flat-layout publish chain against a
+fake gh CLI and a local HTTP download server (CTO 2026-12-08 verdict: flat assets
+per version release, draft verify then atomic publish, latest redirect native).
+不触真实 GitHub/网络外联。
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "packaging"))
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+results = []
+def check(name, ok, detail=""):
+    results.append((name, ok, detail))
+    print(f"[{'PASS' if ok else 'FAIL'}] {name}: {detail}")
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+class Handler(BaseHTTPRequestHandler):
+    blobroot = None
+    statefile = None
+    def do_GET(self):
+        path = self.path.lstrip("/")
+        try:
+            state = json.loads(Path(self.statefile).read_text(encoding="utf-8"))
+        except (FileNotFoundError, json.JSONDecodeError):
+            state = {"releases": {}}
+        if path == "releases/latest/download/latest.json":
+            # simulate GitHub latest redirect: newest published (non-draft) release by publish_seq
+            published = [r for r in state["releases"].values() if not r.get("draft") and r.get("publish_seq")]
+            if not published:
+                self.send_response(404); self.end_headers(); return
+            newest = max(published, key=lambda r: r["publish_seq"])
+            path = f"download/{newest['tag_name']}/latest.json"
+        if path.startswith("download/"):
+            rest = path[len("download/"):]
+            tag, _, name = rest.partition("/")
+            file = Path(self.blobroot) / tag / name
+        else:
+            file = Path(self.blobroot) / path
+        if file.exists():
+            data = file.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        else:
+            self.send_response(404); self.end_headers()
+    def log_message(self, *a):
+        pass
+
+def sealed_manifest(version, setup_url, notes="测试说明", size=5, sha256="0" * 64):
+    import base64
+    payload = {"schema_version": 1, "platform": "windows-x64", "version": version,
+               "setup_url": setup_url, "size": size, "sha256": sha256, "notes": notes}
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    env = {"payload_base64": base64.b64encode(raw).decode("ascii"),
+           "signature_base64": base64.b64encode(b"x" * 64).decode("ascii")}
+    return json.dumps(env, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="ghorigin-") as tmp:
+        tmp = Path(tmp)
+        state = tmp / "gh-state.json"
+        blobroot = tmp / "blobs"
+        blobroot.mkdir()
+        os.environ["GH_FIXTURE_STATE"] = str(state)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        Handler.blobroot = blobroot
+        Handler.statefile = state
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        os.environ["GH_FIXTURE_DOWNLOAD_BASE"] = f"http://127.0.0.1:{port}"
+
+        from release_transport import GitHubReleasesOrigin
+        from release_flow import Blocked
+
+        repo = "PigeonAI-Yang/yangmao-workbench"
+        manifest_url = f"https://github.com/{repo}/releases/latest/download/latest.json"
+
+        class FakeForge:
+            exe = str(FIXTURES / "fixture_gh.bat")
+            repo_full = repo
+            def api(self, path, *args):
+                import subprocess
+                full = ["api", "--hostname", "github.com", f"repos/{self.repo_full}/{path}", *args]
+                r = subprocess.run([self.exe, *full], capture_output=True, encoding="utf-8", errors="replace")
+                if r.returncode:
+                    raise RuntimeError("forge fixture api failed: " + r.stderr[:200])
+                return json.loads(r.stdout)
+
+        config = {"repo": repo, "manifest_url": manifest_url,
+                  "download_base": os.environ["GH_FIXTURE_DOWNLOAD_BASE"]}
+        origin = GitHubReleasesOrigin(config, FakeForge())
+        check("T0 adapter accepts latest-redirect manifest_url", True, manifest_url)
+
+        try:
+            GitHubReleasesOrigin({"repo": repo, "manifest_url": f"https://github.com/{repo}/releases/download/updates/latest.json"}, FakeForge())
+            check("T0b legacy updates manifest_url rejected", False, "no error raised")
+        except Exception as e:
+            check("T0b legacy updates manifest_url rejected", True, type(e).__name__)
+
+        # T1: initial index empty (no published release at all)
+        raw, token = origin.index()
+        check("T1 initial index empty", raw is None and token is None, f"raw={raw} token={token}")
+
+        # T2: create assets for v0.1.3 — they land in a DRAFT, invisible to public read paths
+        notes = "修复一：测试发布说明".encode("utf-8")
+        origin.create("versions/0.1.3/notes.zh-CN.txt", notes, "text/plain; charset=utf-8")
+        st = json.loads(state.read_text(encoding="utf-8"))
+        rel = st["releases"].get("v0.1.3")
+        check("T2 create lands in draft release", rel is not None and rel["draft"] is True,
+              f"draft={rel and rel['draft']}")
+        back = origin.read("versions/0.1.3/notes.zh-CN.txt", 65536)
+        check("T2b draft asset invisible to public read", back is None, f"read={back!r}")
+
+        # T2c: same-bytes recreate inside draft is idempotent (no delete+reupload)
+        assets_before = len(json.loads(state.read_text(encoding="utf-8"))["releases"]["v0.1.3"]["assets"])
+        origin.create("versions/0.1.3/notes.zh-CN.txt", notes, "text/plain")
+        assets_after = len(json.loads(state.read_text(encoding="utf-8"))["releases"]["v0.1.3"]["assets"])
+        check("T2c same-bytes recreate in draft idempotent", assets_before == assets_after == 1,
+              f"assets {assets_before}->{assets_after}")
+
+        # T2d: different bytes in draft → replaced (delete+upload), still single asset with new content
+        notes2 = "修复二：改写说明".encode("utf-8")
+        origin.create("versions/0.1.3/notes.zh-CN.txt", notes2, "text/plain")
+        rel = json.loads(state.read_text(encoding="utf-8"))["releases"]["v0.1.3"]
+        check("T2d conflicting draft asset replaced", len(rel["assets"]) == 1, f"assets={len(rel['assets'])}")
+
+        # T3: upload the rest of the required set, then switch publishes atomically
+        setup_url = f"https://github.com/{repo}/releases/download/v0.1.3/YangmaoWorkbench-Setup-x64.exe"
+        manifest = sealed_manifest("0.1.3", setup_url)
+        origin.create("versions/0.1.3/latest.json", manifest, "application/json")
+        origin.create("versions/0.1.3/YangmaoWorkbench-Setup-x64.exe", b"MZ123", "application/octet-stream")
+        record = json.dumps({"payload_base64": "e30=", "signature_base64": "eA=="}).encode()
+        origin.create("versions/0.1.3/release.json", record, "application/json")
+        # before switch: client latest redirect must serve nothing (draft invisible)
+        pre, _ = origin.index()
+        check("T3 pre-publish latest redirect invisible", pre is None, f"pre={pre!r}")
+
+        origin.switch(manifest, None)
+        st = json.loads(state.read_text(encoding="utf-8"))
+        check("T3b switch publishes atomically", st["releases"]["v0.1.3"]["draft"] is False, "")
+
+        # T4: client latest redirect now serves this manifest byte-exactly
+        visible, _ = origin.index()
+        check("T4 latest redirect serves published manifest", visible == manifest, "")
+
+        # T4b: versioned public readbacks — flat assets ARE the audit objects
+        back_notes = origin.read("versions/0.1.3/notes.zh-CN.txt", 65536)
+        check("T4b notes public roundtrip", back_notes == notes2, "")
+        back_record = origin.read("versions/0.1.3/release.json", 65536)
+        check("T4c record public roundtrip", back_record == record, "")
+        size, digest = origin.package_hash("versions/0.1.3/YangmaoWorkbench-Setup-x64.exe", 5)
+        check("T4d setup package_hash", (size, digest) == (5, sha(b"MZ123")), f"{size} {digest[:12]}")
+
+        # T5: published assets immutable — same bytes fine, different bytes refused
+        try:
+            origin.create("versions/0.1.3/notes.zh-CN.txt", notes2, "text/plain")
+            check("T5 same-bytes recreate on published idempotent", True, "")
+        except Exception as e:
+            check("T5 same-bytes recreate on published idempotent", False, str(e)[:80])
+        try:
+            origin.create("versions/0.1.3/notes.zh-CN.txt", b"evil", "text/plain")
+            check("T5b different-bytes on published refused", False, "no error raised")
+        except Exception as e:
+            check("T5b different-bytes on published refused", True, str(e)[:60])
+
+        # T6: second version publishes → latest redirect flips atomically to the newer release
+        v2_url = f"https://github.com/{repo}/releases/download/v0.1.4/YangmaoWorkbench-Setup-x64.exe"
+        manifest2 = sealed_manifest("0.1.4", v2_url)
+        origin.create("versions/0.1.4/notes.zh-CN.txt", b"n2", "text/plain")
+        origin.create("versions/0.1.4/latest.json", manifest2, "application/json")
+        origin.create("versions/0.1.4/YangmaoWorkbench-Setup-x64.exe", b"MZ999", "application/octet-stream")
+        origin.create("versions/0.1.4/release.json", record, "application/json")
+        origin.switch(manifest2, None)
+        visible2, _ = origin.index()
+        check("T6 latest redirect flipped to newer release", visible2 == manifest2, "")
+        # old version audit objects remain readable
+        check("T6b older version audit objects still readable",
+              origin.read("versions/0.1.3/notes.zh-CN.txt", 65536) == notes2, "")
+
+        # T7: incomplete draft refused at switch — missing setup asset
+        v3_url = f"https://github.com/{repo}/releases/download/v0.1.5/YangmaoWorkbench-Setup-x64.exe"
+        manifest3 = sealed_manifest("0.1.5", v3_url)
+        origin.create("versions/0.1.5/latest.json", manifest3, "application/json")
+        origin.create("versions/0.1.5/release.json", record, "application/json")
+        origin.create("versions/0.1.5/notes.zh-CN.txt", b"n3", "text/plain")
+        try:
+            origin.switch(manifest3, None)
+            check("T7 incomplete draft refused at switch", False, "no error raised")
+        except Exception as e:
+            st = json.loads(state.read_text(encoding="utf-8"))
+            check("T7 incomplete draft refused at switch", st["releases"]["v0.1.5"]["draft"] is True, str(e)[:70])
+
+        # T7b: tampered latest.json in draft refused at switch
+        origin.create("versions/0.1.5/YangmaoWorkbench-Setup-x64.exe", b"MZ555", "application/octet-stream")
+        tampered = sealed_manifest("0.1.5", v3_url, notes="篡改")
+        try:
+            origin.switch(tampered, None)
+            check("T7b tampered manifest refused at switch", False, "no error raised")
+        except Exception as e:
+            st = json.loads(state.read_text(encoding="utf-8"))
+            check("T7b tampered manifest refused at switch", st["releases"]["v0.1.5"]["draft"] is True, str(e)[:70])
+
+        # T8: switch idempotency — re-switch same manifest after publish is a verified no-op
+        origin.switch(manifest3, None)
+        st = json.loads(state.read_text(encoding="utf-8"))
+        check("T8 complete draft publishes", st["releases"]["v0.1.5"]["draft"] is False, "")
+        try:
+            origin.switch(manifest3, None)
+            check("T8b re-switch same manifest idempotent", True, "")
+        except Exception as e:
+            check("T8b re-switch same manifest idempotent", False, str(e)[:80])
+
+        # T8c: re-switch DIFFERENT manifest for published version refused
+        try:
+            origin.switch(tampered, None)
+            check("T8c conflicting manifest for published refused", False, "no error raised")
+        except Exception as e:
+            check("T8c conflicting manifest for published refused", True, str(e)[:60])
+
+        # T9: url shapes — client contract exactness（无注入实例=生产默认 github.com 基址）
+        prod = GitHubReleasesOrigin({"repo": repo, "manifest_url": manifest_url}, FakeForge())
+        check("T9 latest.json url is latest-redirect", prod.url("latest.json") == manifest_url, prod.url("latest.json"))
+        got = prod.url("versions/0.1.3/YangmaoWorkbench-Setup-x64.exe")
+        want = f"https://github.com/{repo}/releases/download/v0.1.3/YangmaoWorkbench-Setup-x64.exe"
+        check("T9b setup url flat exact name in version release", got == want, got)
+        got2 = prod.url("versions/0.1.3/latest.json")
+        want2 = f"https://github.com/{repo}/releases/download/v0.1.3/latest.json"
+        check("T9c versioned manifest url flat in version release", got2 == want2, got2)
+        got3 = prod.url("versions/0.1.3/release.json")
+        want3 = f"https://github.com/{repo}/releases/download/v0.1.3/versions__0.1.3__release.json"
+        check("T9d audit-only assets keep __ encoding", got3 == want3, got3)
+
+        # T10: write_pointer legacy mutable-index path is hard-blocked
+        try:
+            origin.write_pointer("latest.json", b"{}", None)
+            check("T10 legacy mutable index write hard-blocked", False, "no error raised")
+        except Blocked as e:
+            check("T10 legacy mutable index write hard-blocked", True, "Blocked")
+
+        server.shutdown()
+
+    passed = sum(1 for _, ok, _ in results if ok)
+    print(f"\n{passed}/{len(results)} passed")
+    sys.exit(0 if passed == len(results) else 1)
+
+if __name__ == "__main__":
+    main()

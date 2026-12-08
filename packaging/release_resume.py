@@ -7,7 +7,7 @@ from tempfile import NamedTemporaryFile
 from types import SimpleNamespace
 
 import release_flow as flow
-from release_transport import FixtureForge, FixtureOrigin, GitHub, S3Origin
+from release_transport import FixtureForge, FixtureOrigin, GitHub, S3Origin, GitHubReleasesOrigin
 
 
 def atomic(path, value):
@@ -90,6 +90,22 @@ class FixtureRun:
         return flow.publish(batch, plan, token, self.origin, key, private, sign_asset, raw, "package.fixture")
 
 
+def real_origin(config, forge):
+    # 发行源定案(站长 12-07):GitHub Releases,不要 S3。config.origin="github"
+    # 或未配 bucket 且 manifest_url 指向 github.com 时走 GitHub 适配器;
+    # 与 release_flow.main 同一判定,保持单入口与续办入口行为一致。
+    use_github = config.get("origin") == "github" or (
+        not config.get("bucket") and "github.com" in str(config.get("manifest_url") or ""))
+    return GitHubReleasesOrigin(config, forge) if use_github else S3Origin(config)
+
+
+def s3_prerequisites_missing(config):
+    # bucket/prefix/region 只在 S3 路径必填;GitHub Releases 发行不需要。
+    use_github = config.get("origin") == "github" or (
+        not config.get("bucket") and "github.com" in str(config.get("manifest_url") or ""))
+    return [] if use_github else [name for name in ("bucket", "prefix", "region") if not config.get(name)]
+
+
 def snapshot_proof(batch, sha, identity, inputs, config, keys, forge):
     if batch.get("snapshot") == sha and batch.get("snapshot_acceptance_ref"):
         return {"kind": "signed_task", "ref": flow.ref(batch["snapshot_acceptance_ref"]), "snapshot": sha}
@@ -135,11 +151,11 @@ def resume(config_path, mode, task, fixture_path=None):
     flow.require(batch["batch"] == task, "签名任务编号与续办任务不符")
     if batch.get("schema") == "workbench.release-withdrawal.v1":
         from release_withdrawal import resume_withdrawal
-        required = ["manifest_url", "update_public_key"] + ([] if fixture_path else ["bucket", "prefix", "region"])
+        required = ["manifest_url", "update_public_key"] + ([] if fixture_path else s3_prerequisites_missing(config))
         flow.configured({k: config.get(k) for k in required})
         with flow.locked(slot(root, "release-lock.sqlite")):
             fixture = FixtureRun(fixture_path, config) if fixture_path else None
-            return {**resume_withdrawal(batch, config, repo, fixture.origin if fixture else S3Origin(config),
+            return {**resume_withdrawal(batch, config, repo, fixture.origin if fixture else real_origin(config, GitHub(repo)),
                                         flow.public(config["update_public_key"])), "mode": mode}
     flow.check_batch(batch, repo, for_snapshot=False, enforce_expiry=False)
     identity = flow.content_id({**batch, "snapshot": None})
@@ -193,10 +209,10 @@ def resume(config_path, mode, task, fixture_path=None):
             candidate["snapshot_acceptance_ref"] = proof["ref"]
             missing = [name for name in ("update_public_key", "manifest_url") if not config.get(name)]
             if not fixture:
-                missing.extend(name for name in ("bucket", "prefix", "region") if not config.get(name))
+                missing.extend(s3_prerequisites_missing(config))
             if missing:
                 return wait("release_config", "发行负责人", missing=missing, snapshot=hold)
-            origin = fixture.origin if fixture else S3Origin(config)
+            origin = fixture.origin if fixture else real_origin(config, forge)
             outcome, token = flow.prepare(candidate, config, forge, origin, update_key)
             if outcome["status"] == "no_desktop_release":
                 return record("no_desktop_release", snapshot=hold)
