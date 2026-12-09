@@ -121,7 +121,7 @@ def run_step(step, values, workspace, log):
     return entry
 
 
-def build(request_path, build_config_path, workspace, state_path=None):
+def build(request_path, build_config_path, workspace, state_path=None, runner_commit=None):
     """Run the chain for one build-request. Idempotent per step via checkpoint.
 
     workspace 是本次构建的专用暂存目录;断线补办按 state 文件跳过已完成步骤,
@@ -143,7 +143,8 @@ def build(request_path, build_config_path, workspace, state_path=None):
     workspace = Path(workspace).resolve()
     workspace.mkdir(parents=True, exist_ok=True)
     values = {"snapshot": request["snapshot"], "version": request["version"],
-              "batch": request["batch"], "stage": str(workspace)}
+              "batch": request["batch"], "stage": str(workspace),
+              "rollback_from": ",".join(request.get("rollback_from") or [])}
 
     state_path = Path(state_path or workspace / "build-state.json")
     if state_path.is_file():
@@ -192,9 +193,57 @@ def build(request_path, build_config_path, workspace, state_path=None):
         "rollback_contract": "workbench-data.v1",
         "bundle_sha256": flow.sha(bundle_path.read_bytes()),
     }
-    evidence = receipt_cfg.get("rollback_evidence", [])
-    if evidence:
-        receipt["rollback_evidence"] = evidence
+    # 回退验收证据必须来自构建链彩排产物（第六缺陷裁决：静态配置回填通道整体删除，
+    # 证据缺席即硬失败）。rollback_rehearsal 步在每个 rollback_from 版本上落一份证据文件，
+    # 这里逐格严校：版本/快照绑定、三项实证、回执见证文件在案且字节一致、来源链完整。
+    rollback_from = sorted((request.get("rollback_from") or []), key=lambda v: [int(x) for x in v.split(".")])
+    evidence_dir = workspace / "rollback-evidence"
+    evidence_items = []
+    for prev in rollback_from:
+        evidence_path = evidence_dir / f"rollback-evidence-{prev}.json"
+        require(evidence_path.is_file(),
+                f"缺少 {prev} 的链内回退彩排证据 {evidence_path}——彩排步未完成即不得签发构建回执")
+        case = json.loads(evidence_path.read_bytes())
+        require(case.get("schema") == "workbench.rollback-evidence.v1", f"{prev} 证据形状未知")
+        require(case.get("previous") == prev, f"{prev} 证据版本错位")
+        require(case.get("snapshot") == request["snapshot"], f"{prev} 证据未绑定本次验收快照")
+        for flag in ("old_host_reopened", "post_upgrade_writes_preserved", "new_reader_ran_with_saved_config"):
+            require(case.get(flag) is True, f"{prev} 回退彩排实证项 {flag} 不成立")
+        witness_ref = case.get("receipt_ref", "")
+        flow.ref(witness_ref)
+        require(witness_ref.startswith("file:"), f"{prev} 彩排见证必须是链内文件回执")
+        witness_path = Path(witness_ref[len("file:"):])
+        require(witness_path.is_file(), f"{prev} 彩排见证文件不存在:{witness_path}")
+        witness_sha = sha256_file(witness_path)
+        require(case.get("receipt_witness_sha256") == witness_sha,
+                f"{prev} 彩排见证文件字节与证据登记不符——拒绝拿改动过的见证签发")
+        for key in ("old_host_sha256", "new_host_sha256"):
+            flow.digest(case.get(key, ""))
+        source = case.get("old_host_source") or {}
+        require(source.get("kind") == "github-release-asset"
+                and source.get("setup_bytes_verified_against_signed_manifest") is True
+                and re.fullmatch("[0-9a-f]{64}", source.get("setup_sha256", "") or "")
+                and re.fullmatch("[0-9a-f]{64}", source.get("manifest_sha256", "") or ""),
+                f"{prev} 旧宿主来源链不完整——必须经发行审计链核验字节")
+        evidence_items.append({"previous": case["previous"], "snapshot": case["snapshot"],
+                               "old_host_reopened": True, "post_upgrade_writes_preserved": True,
+                               "new_reader_ran_with_saved_config": True, "receipt_ref": witness_ref,
+                               "receipt_witness_sha256": case["receipt_witness_sha256"],
+                               "old_host_sha256": case["old_host_sha256"],
+                               "new_host_sha256": case["new_host_sha256"],
+                               "old_host_source": source})
+    stray = sorted(p.name for p in evidence_dir.glob("rollback-evidence-*.json")
+                   ) if evidence_dir.is_dir() else []
+    expected = sorted(f"rollback-evidence-{prev}.json" for prev in rollback_from)
+    require(stray == expected or not stray,
+            "彩排证据目录里存在与本次 rollback_from 不符的证据文件；换干净 workspace 或先核对")
+    if evidence_items:
+        receipt["rollback_evidence"] = evidence_items
+    # 工具链身份留痕（CTO 裁决：未来审计「这版是哪条链产的」必须有据）
+    receipt["toolchain"] = {"snapshot": request["snapshot"]}
+    if runner_commit:
+        flow.commit(runner_commit)
+        receipt["toolchain"]["packaging_runner_commit"] = runner_commit
     out = output_dir / "build-receipt.unsigned.json"
     tmp = out.with_suffix(".tmp")
     tmp.write_text(json.dumps(receipt, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -215,9 +264,11 @@ def main():
     parser.add_argument("--request", type=Path, required=True)
     parser.add_argument("--build-config", type=Path, required=True)
     parser.add_argument("--workspace", type=Path, required=True)
+    parser.add_argument("--runner-commit", default=None,
+                        help="packaging-runner orchestration layer commit SHA (yangmao-ops repo), passed by invoker")
     args = parser.parse_args()
     try:
-        outcome = build(args.request, args.build_config, args.workspace)
+        outcome = build(args.request, args.build_config, args.workspace, runner_commit=args.runner_commit)
         print(json.dumps(outcome, ensure_ascii=False, indent=2))
     except Blocked as exc:
         print(json.dumps({"status": "blocked", "error": str(exc)}, ensure_ascii=False))

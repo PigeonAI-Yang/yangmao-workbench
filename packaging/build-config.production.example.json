@@ -147,6 +147,26 @@
       ]
     },
     {
+      "name": "rollback-rehearsal",
+      "comment": "回退验收彩排(第六缺陷裁决):在 makensis 之前对每个 rollback_from 版本做真实彩排——下载已发布 Setup/按签发 release.json 与签名 manifest 核验字节/解包取旧宿主/跑快照内 checks/local_rollback.py 彩排,证据缺席即硬失败。静态 rollback_evidence 配置通道已整体删除。注意:快照内 rollback_rehearsal.py 在 0.1.4(98d4dc18)之前不存在——重建早于驱动引入的冻结快照批次时,把 argv 脚本路径改为 runner 工具链 checkout 里的公开仓 packaging 副本(绝对路径),由 receipt 的 toolchain 字段承担身份留痕;之后的快照天然自带驱动,保持本例形状。",
+      "argv": [
+        "python",
+        "{stage}/src/packaging/rollback_rehearsal.py",
+        "--stage",
+        "{stage}",
+        "--versions",
+        "{rollback_from}",
+        "--snapshot",
+        "{snapshot}",
+        "--out",
+        "{stage}/rollback-evidence"
+      ],
+      "timeout_seconds": 3600,
+      "outputs": [
+        "{stage}/rollback-evidence"
+      ]
+    },
+    {
       "name": "makensis",
       "argv": [
         "makensis.exe",
