@@ -319,11 +319,21 @@ class GitHubReleasesOrigin(PublicOrigin):
 
         匹配键是 name=="v"+version 且 draft==True——GitHub 在 draft 从无资产起步时
         只生成占位 untagged-<hash> tag（不匹配 tag_name），但 name 在创建时就写入。
-        按创建时间倒序取最新；候选必须带版本指纹（versions__<v>__release.json 与
-        versions__<v>__notes.zh-CN.txt 两件按名在场），缺指纹或指纹指向别的版本即
-        判为流水线外写入（foreign）拒配——绝不在错版本草稿上续写。指纹不含
-        latest.json：它按周期重签，字节本该变。被跳过的草稿连同原因如实进回执，
-        发布成功后的 dedupe_cleanup 按守卫终局清理。
+        按创建时间倒序取最新。
+
+        版本指纹守卫的四格形状（第九缺陷修复，CTO 裁决形状）：
+        一、正证绑定（不变）：draft 内任何 versions__X__release.json 或
+            versions__X__notes.zh-CN.txt 资产的 X 与本版本不一致即 foreign 拒配——
+            跨版本指纹混入是外国写入铁证，绝不在错版本草稿上续写。
+        二、缺位分级：两件指纹其一在场且指向本版本=流水线续办接收（半成品是幂等
+            设计本义——资产逐件上传，任何中断点的草稿都只有部分指纹）；两件皆缺席
+            但资产清单为空=接收（全新草稿初始形态）；两件皆缺席且存在其他资产=
+            foreign 拒配（有内容而无版本血统证据）。第八缺陷「两件同时在场才认」
+            把流水线自己的半成品续办误杀成外国写入——v0.1.4 publish 首轮在第一件
+            文件上传后的回读步必死即此。
+        三、name_tag_mismatch 拒配规则不动。
+        指纹不含 latest.json：它按周期重签，字节本该变。被跳过的草稿连同原因如实
+        进回执，发布成功后的 dedupe_cleanup 按守卫终局清理。
         """
         version = tag.lstrip("v")
         fingerprints = {f"versions__{version}__release.json",
@@ -342,11 +352,27 @@ class GitHubReleasesOrigin(PublicOrigin):
                                 "name": rel.get("name"), "tag_name": rel.get("tag_name")})
                 continue
             names = {a["name"] for a in rel.get("assets", [])}
-            if fingerprints <= names:
+            # 格一：跨版本指纹混入——任何指纹资产的版本段与本版本不一致即外国写入铁证。
+            foreign_fps = sorted(n for n in names
+                                 if (n.startswith("versions__") and
+                                     (n.endswith("__release.json") or n.endswith("__notes.zh-CN.txt"))
+                                     and n not in fingerprints))
+            if foreign_fps:
+                skipped.append({"id": rel["id"], "reason": "fingerprint_conflict",
+                                "conflicts": foreign_fps})
+                continue
+            # 格二：指纹缺位分级。
+            present = fingerprints & names
+            if present:
+                # 其一或两件指纹在场且指向本版本（跨版本已被格一排除）=续办接收。
+                matched.append(rel)
+            elif not names:
+                # 零资产=全新草稿初始形态，接收。
                 matched.append(rel)
             else:
-                skipped.append({"id": rel["id"], "reason": "fingerprint_absent",
-                                "missing": sorted(fingerprints - names)})
+                # 有资产而无任何版本血统证据=foreign 拒配。
+                skipped.append({"id": rel["id"], "reason": "fingerprint_absent_with_assets",
+                                "assets": sorted(names)})
         # 创建时间倒序取最新（GitHub created_at 为 ISO8601 UTC，字典序即时间序）。
         matched.sort(key=lambda r: r.get("created_at", ""), reverse=True)
         for extra in matched[1:]:
