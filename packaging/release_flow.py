@@ -415,6 +415,13 @@ def _deliver_release(plan, token, origin, update_key, private, sign_asset, asset
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise Unconfirmed(f"未确认索引变更结果：{exc}。请重读原批次，勿另定版本") from exc
     result = {"status": "published", **receipt(origin, record, current=True)}
+    # 重名草稿终局清理（第八缺陷修复）：只在发布成功后运行，守卫三道全过才删。
+    # foreign_write_conflict 硬停止如实上报——分歧意味着流水线外的东西动过草稿。
+    dedupe = getattr(origin, "dedupe_cleanup", None)
+    if dedupe is not None:
+        outcome = dedupe(plan["version"], manifest)
+        if outcome["deleted"] or outcome["skipped"]:
+            result["draft_dedupe"] = outcome
     if prepublish_gaps:
         # 核验期缺口如实落回执（如已发布正文未收敛，display 环节专属收敛）。
         result["prepublish_gaps"] = prepublish_gaps
