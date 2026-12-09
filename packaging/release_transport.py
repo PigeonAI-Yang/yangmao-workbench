@@ -394,8 +394,11 @@ class GitHubReleasesOrigin(PublicOrigin):
     def upload(self, release, filename, file_path, content_type):
         from urllib.parse import quote
 
-        endpoint = f"repos/{self.repo}/releases/{release['id']}/assets?name={quote(filename)}"
-        result = command(self.forge.exe, ["api", "--hostname", "uploads.github.com", endpoint,
+        # gh api 把 --hostname X 拼成 https://api.X/...——对 uploads.github.com 会得到
+        # api.uploads.github.com 死主机（实机 EOF 实证，v0.1.4 publish 即死于此）。
+        # 正确形状：endpoint 传完整 URL，gh 原样使用。
+        endpoint = f"https://uploads.github.com/repos/{self.repo}/releases/{release['id']}/assets?name={quote(filename, safe='')}"
+        result = command(self.forge.exe, ["api", endpoint,
                                           "--method", "POST",
                                           "-H", f"Content-Type: {content_type}",
                                           "--input", str(file_path)])
