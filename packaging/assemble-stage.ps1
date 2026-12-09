@@ -75,7 +75,7 @@ $required = @(
   (Join-Path $wb "site\docs\operations"),
   (Join-Path $wb "seed\ops.sqlite3"),
   (Join-Path $wb "runtime\python.exe"),
-  (Join-Path $Stage "redist\MicrosoftEdgeWebView2RuntimeInstallerX64.exe")
+  (Join-Path $Stage "redist\MicrosoftEdgeWebview2Setup.exe")
 )
 $missing = @($required | Where-Object { -not (Test-Path -LiteralPath $_) })
 if ($missing.Count -gt 0) {

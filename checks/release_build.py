@@ -51,6 +51,23 @@ def base_request(tmp):
         "source_repo": "PigeonAI-Yang/yangmao-workbench", "output_dir": str(outdir),
     }
 
+def write_witness(ws, size=4096, signer="CN=Microsoft Corporation"):
+    """bootstrapper 链内见证夹具：witness JSON+redist 实物字节一致。"""
+    ws = Path(ws)
+    redist = ws / "redist"
+    redist.mkdir(parents=True, exist_ok=True)
+    exe = redist / "MicrosoftEdgeWebview2Setup.exe"
+    exe.write_bytes(b"MZ-boot" + b"x" * size)
+    import hashlib
+    witness = {"schema": "workbench.webview2-bootstrapper.v1",
+               "name": "MicrosoftEdgeWebview2Setup.exe",
+               "source_url": "https://go.microsoft.com/fwlink/p/?LinkId=2124703",
+               "sha256": hashlib.sha256(exe.read_bytes()).hexdigest(),
+               "size": exe.stat().st_size,
+               "authenticode_signer": signer,
+               "authenticode_status": "Valid"}
+    (ws / "webview2-bootstrapper.json").write_text(json.dumps(witness), encoding="utf-8")
+
 def step(name, tmp, helper, mode_args, outputs, timeout=900):
     return {"name": name, "argv": [sys.executable, str(helper), *mode_args],
             "timeout_seconds": timeout, "outputs": outputs}
@@ -81,6 +98,7 @@ def main():
         ws = tmp / "ws"
 
         # T0 happy path: all steps run, receipt emitted with correct shape
+        write_witness(ws)
         out = rb.build(req_path, cfg_path, ws)
         check("T0 chain completes", out["status"] == "built", out["status"])
         receipt = json.loads((tmp / "inbox" / "WB-B1" / "build-receipt.unsigned.json").read_bytes())
@@ -93,6 +111,34 @@ def main():
         check("T0d bundle_sha256 is 64-hex", len(receipt["bundle_sha256"]) == 64, "")
         calls = (ws / "calls.log").read_text()
         check("T0e compile step actually executed", "compile;" in calls, calls)
+        check("T0f receipt embeds bootstrapper witness identity",
+              receipt.get("webview2_bootstrapper", {}).get("name") == "MicrosoftEdgeWebview2Setup.exe"
+              and len(receipt["webview2_bootstrapper"]["sha256"]) == 64
+              and "Microsoft Corporation" in receipt["webview2_bootstrapper"]["authenticode_signer"], "")
+
+        # T0g missing witness hard-fails before any signing
+        cfgx = json.loads(json.dumps(cfg))
+        cfgx["steps"] = [step("pack2", tmp, helper, ["make", "{stage}/setup.exe", "z"], ["{stage}/setup.exe"]),
+                         step("mk2", tmp, helper, ["make", "{stage}/workbench/bundle.json",
+                              json.dumps({"schema_version": 1, "version": "{version}"})],
+                              ["{stage}/workbench/bundle.json"])]
+        cfgxp = tmp / "cfg-x.json"
+        cfgxp.write_text(json.dumps(cfgx), encoding="utf-8")
+        try:
+            rb.build(req_path, cfgxp, tmp / "wsx")
+            check("T0g missing witness hard-fails", False, "no error raised")
+        except flow.Blocked as exc:
+            check("T0g missing witness hard-fails", "bootstrapper" in str(exc), str(exc)[:60])
+
+        # T0h witness bytes tampered after the fact refuses signing
+        wsx2 = tmp / "wsx2"
+        write_witness(wsx2)
+        (wsx2 / "redist" / "MicrosoftEdgeWebview2Setup.exe").write_bytes(b"MZ-boot" + b"y" * 4096)
+        try:
+            rb.build(req_path, cfgxp, wsx2)
+            check("T0h tampered bootstrapper bytes refused", False, "no error raised")
+        except flow.Blocked as exc:
+            check("T0h tampered bootstrapper bytes refused", "字节与链内见证不符" in str(exc), str(exc)[:60])
 
         # T1 crash resume: second run must not re-execute completed steps
         out2 = rb.build(req_path, cfg_path, ws)
@@ -171,6 +217,7 @@ def main():
                                    ["{stage}/shelltest.txt"])]
         cfgshell = tmp / "cfg-shell.json"
         cfgshell.write_text(json.dumps(cfg_shell), encoding="utf-8")
+        write_witness(tmp / "ws7")
         out7 = rb.build(req_path, cfgshell, tmp / "ws7")
         content = (tmp / "ws7" / "shelltest.txt").read_text()
         check("T7 argv literal no shell", content == "a; echo pwned", content)
@@ -193,6 +240,7 @@ def main():
                                                           json.dumps({"schema_version": 1, "version": "{version}"})],
                                       ["{stage}/workbench/bundle.json"]))
         cfgsign.write_text(json.dumps(cfg_sign), encoding="utf-8")
+        write_witness(tmp / "ws8")
         out8 = rb.build(req_path, cfgsign, tmp / "ws8")
         check("T8b signing step with contract validates", out8["status"] == "built", out8["status"])
 

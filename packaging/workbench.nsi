@@ -1,5 +1,6 @@
 Unicode true
 RequestExecutionLevel user
+SetCompressor /SOLID lzma
 !include "LogicLib.nsh"
 !include "TextFunc.nsh"
 !include "x64.nsh"
@@ -70,12 +71,15 @@ Section "Workbench"
     ${OrIf} $0 == "0.0.0.0"
         InitPluginsDir
         SetOutPath "$PLUGINSDIR"
-        File "${INPUT_ROOT}\redist\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
-        ExecWait '"$PLUGINSDIR\MicrosoftEdgeWebView2RuntimeInstallerX64.exe" /silent /install' $1
+        ; evergreen bootstrapper (~2MB) replaces the 281MB offline installer (slimming ruling).
+        ; the bootstrapper pulls the runtime from Microsoft's CDN at install time;
+        ; any failure must carry the manual download hint or the user gets a dead error.
+        File "${INPUT_ROOT}\redist\MicrosoftEdgeWebview2Setup.exe"
+        ExecWait '"$PLUGINSDIR\MicrosoftEdgeWebview2Setup.exe" /silent /install' $1
         Call WebViewVersion
         ${If} $0 == ""
         ${OrIf} $0 == "0.0.0.0"
-            MessageBox MB_OK|MB_ICONSTOP "WebView2 Runtime is still unavailable (installer code $1)." /SD IDOK
+            MessageBox MB_OK|MB_ICONSTOP "WebView2 Runtime is still unavailable (bootstrapper code $1). Install it manually from https://go.microsoft.com/fwlink/p/?LinkId=2124703 then run this installer again." /SD IDOK
             Abort
         ${EndIf}
     ${EndIf}

@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -14,10 +15,31 @@ from urllib.request import build_opener, HTTPRedirectHandler, Request
 from release_flow import Blocked, MAX_MANIFEST, SETUP_LIMIT, commit, require, signer
 
 
-def command(exe, args, env=None):
+def effective_timeout(upload_timeout=None):
+    """Resolve the command timeout in seconds.
+
+    YANGMAO_RELEASE_TIMEOUT_SECONDS 环境变量为运维覆写通道（一律优先）。
+    上传类调用传入按大小推导的 timeout_bytes 时长——600 秒硬超时对 394MB
+    级别资产在窄带宽下结构性撞死（v0.1.4 夜间实证 12/24 轮全灭），
+    推导口径 max(600, 大小/250KBps×2) 是按最慢 250KB/s 再加一倍余量。
+    """
+    override = os.environ.get("YANGMAO_RELEASE_TIMEOUT_SECONDS")
+    if override:
+        value = int(override)
+        require(30 <= value <= 86400, f"YANGMAO_RELEASE_TIMEOUT_SECONDS 取值无效:{override}")
+        return value
+    return upload_timeout or 600
+
+
+def upload_timeout_for(size):
+    return max(600, math.ceil(size / (250 * 1024)) * 2)
+
+
+def command(exe, args, env=None, timeout_seconds=None):
     try:
         result = subprocess.run([exe, *args], capture_output=True, encoding="utf-8",
-                                errors="replace", timeout=600, check=False, env=env)
+                                errors="replace", timeout=effective_timeout(timeout_seconds),
+                                check=False, env=env)
     except subprocess.TimeoutExpired as exc:
         raise Blocked("远端动作超时；先按回读核对结果，不自动重试") from exc
     return result
@@ -517,20 +539,66 @@ class GitHubReleasesOrigin(PublicOrigin):
         return raw, token
 
     # ---- 写路径：只写 draft，逐件 digest 核验 ----
-    def upload(self, release, filename, file_path, content_type):
+    def post_asset(self, release, filename, file_path, content_type, data, size):
+        """POST one asset with upload-sized timeout and the one-shot retry rule.
+
+        返回 GitHub 资产对象（成功响应）或 True（回读确认服务端已有同一字节——
+        响应丢失但上传实际成功）。失败语义在函数内穷尽：foreign-write 硬停、
+        恰好一次重试、再失败硬停，不向调用方返回失败形状。
+        一次性重试纪律（CTO 裁决）：POST 失败后恰好允许再试一次，前提是重试前
+        回读 draft 资产清单——命中逐字节一致即按成功收口，命中不一致字节即
+        foreign-write 硬停，不在清单内才是合法重试形状；第二次失败一律硬停。
+        """
+        if file_path.stat().st_size != size:
+            raise Blocked(f"上传资产 {filename} 本地字节数与登记不符")
         from urllib.parse import quote
 
         # gh api 把 --hostname X 拼成 https://api.X/...——对 uploads.github.com 会得到
         # api.uploads.github.com 死主机（实机 EOF 实证，v0.1.4 publish 即死于此）。
         # 正确形状：endpoint 传完整 URL，gh 原样使用。
         endpoint = f"https://uploads.github.com/repos/{self.repo}/releases/{release['id']}/assets?name={quote(filename, safe='')}"
-        result = command(self.forge.exe, ["api", endpoint,
-                                          "--method", "POST",
-                                          "-H", f"Content-Type: {content_type}",
-                                          "--input", str(file_path)])
-        if result.returncode and "already_exists" in result.stderr:
-            return None
-        return response(result, "上传发行资产")
+        attempt_args = ["api", endpoint,
+                        "--method", "POST",
+                        "-H", f"Content-Type: {content_type}",
+                        "--input", str(file_path)]
+        result = command(self.forge.exe, attempt_args,
+                         timeout_seconds=upload_timeout_for(size))
+        if result.returncode == 0:
+            return response(result, "上传发行资产")
+        # 失败路径：回读必须拉服务端现状——传入的 release 对象是上传前的内存
+        # 快照，资产不会自己长进去。response-lost-committed 与 foreign-write
+        # 两案全靠这一拉才能看见。
+        fresh = self.draft_release(release["tag_name"])
+        require(fresh is not None, f"上传失败后回读不到 draft（{release['tag_name']} 是否被删除）")
+        assets = self.assets_in(fresh).get(filename)
+        local_sha = hashlib.sha256(data).hexdigest()
+        if assets is not None:
+            require(int(assets.get("size", -1)) == size and self.digest_of(assets) == local_sha,
+                    f"上传失败后回读发现 draft 内已有不一致字节的 {filename}——foreign_write_conflict 硬停，不删不覆盖")
+            return True
+        # 服务端确认无此资产：恰好一次重试，再失败即硬停上报。
+        retry = command(self.forge.exe, attempt_args,
+                        timeout_seconds=upload_timeout_for(size))
+        if retry.returncode == 0:
+            return response(retry, "上传发行资产(重试)")
+        # 重试也失败：最后回读一次——极端竞态下服务端可能刚落资产。
+        fresh = self.draft_release(release["tag_name"])
+        require(fresh is not None, f"重试失败后回读不到 draft（{release['tag_name']} 是否被删除）")
+        assets = self.assets_in(fresh).get(filename)
+        if assets is not None:
+            require(int(assets.get("size", -1)) == size and self.digest_of(assets) == local_sha,
+                    f"重试失败后回读发现 draft 内已有不一致字节的 {filename}——foreign_write_conflict 硬停，不删不覆盖")
+            return True
+        response(retry, "上传发行资产(重试)")
+
+    def upload(self, release, filename, file_path, content_type, data, size):
+        outcome = self.post_asset(release, filename, file_path, content_type, data, size)
+        if outcome is True:
+            return True
+        if isinstance(outcome, dict):
+            return outcome
+        # post_asset 的重试分支已穷尽失败语义，走到这里按硬停处理。
+        raise Blocked(f"上传 {filename} 结果形状未知——如实中断不猜")
 
     @staticmethod
     def digest_of(asset):
@@ -574,9 +642,10 @@ class GitHubReleasesOrigin(PublicOrigin):
         with TemporaryDirectory(prefix="workbench-gh-asset-") as tmp:
             file = Path(tmp) / "asset"
             file.write_bytes(data)
-            uploaded = self.upload(rel, filename, file, content_type)
-            require(uploaded is not None, f"上传 {filename} 后回读冲突;请重读原批次")
-            self.verify_uploaded(uploaded, data, len(data))
+            uploaded = self.upload(rel, filename, file, content_type, data, len(data))
+            if uploaded is not True:
+                # True=响应丢失但回读已核验，直接进末尾的清单回读；dict 走响应核验。
+                self.verify_uploaded(uploaded, data, len(data))
         # 上传响应核验之外再从 draft 资产清单回读一次（防上传响应失真）。
         rel2 = self.draft_release(f"v{version}")
         require(rel2 is not None,
