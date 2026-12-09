@@ -2,7 +2,7 @@
 
 公开仓的 [Windows CI and release build](../../.github/workflows/windows.yml) 在 GitHub 托管的 Windows 环境编译宿主、桌面壳和界面。主分支还组装公开发布目录，用隔离数据实测宿主和随包 Reader，并输出对应提交、版本和文件摘要。准备发行时，由获授权的发行操作员在主分支运行此工作流并选择 `package_setup`，下载同一次运行的未签名 Setup、SHA-256 和构建回执，再交给现有签发入口。工作流不上传 GitHub Release、不持有更新私钥，也不会更新客户端索引。
 
-需要 Windows x64、Rust MSVC 与链接器、Node.js、NSIS、Python 3.11 及 uv。运行时输入须由可信环境从官方分发或锁定的依赖构造：CPython 3.11 x64（含标准库、SQLite 及许可）、uv、附依赖许可的 Reader 运行时，以及微软 Authenticode 有效的 [WebView2 Evergreen x64 离线安装器](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution)。依赖以 reader/uv.lock 锁定，浏览器读取还需 Playwright；不嵌入真实浏览器 profile。
+需要 Windows x64、Rust MSVC 与链接器、Node.js、NSIS、Python 3.11 及 uv。运行时输入须由可信环境从官方分发或锁定的依赖构造：CPython 3.11 x64（含标准库、SQLite 及许可）、uv、附依赖许可的 Reader 运行时，以及微软 Authenticode 有效的 WebView2 Evergreen 引导安装器（MicrosoftEdgeWebview2Setup.exe，约 2MB，构建链自官方 fwlink 下载并核验签名者必须为 Microsoft Corporation，字节身份入构建回执）。依赖以 reader/uv.lock 锁定，浏览器读取还需 Playwright；不嵌入真实浏览器 profile。
 
 在仓库根运行以下命令。CONFIG 和公钥在源码的 packaging 目录，私钥不用于构建，也不交给外部 PR。
 
@@ -14,7 +14,7 @@ npm ci
 npm run build:next
 ~~~
 
-暂存目录根放置 yangmao-ops-shell.exe；workbench/ 下放 yangmao-ops.exe、bundle.json、packaging/update.json（复制为 update.json）、dist-next（复制为 assets/）、本说明（位于 site/docs/operations/）、第三方许可、运行时与初始库。Reader 的 plugin.json、src/、scripts/reader_preflight.py 和 LICENSE 放在 workbench/plugins/yangmao.reader.pyaireader/0.1.0/。runtime/ 根为 python.exe 与 uv.exe；redist/ 根为 MicrosoftEdgeWebView2RuntimeInstallerX64.exe。初始库用 checks/installed.py 的 seed() 生成，仅有空快照，不复制运营库。
+暂存目录根放置 yangmao-ops-shell.exe；workbench/ 下放 yangmao-ops.exe、bundle.json、packaging/update.json（复制为 update.json）、dist-next（复制为 assets/）、本说明（位于 site/docs/operations/）、第三方许可、运行时与初始库。Reader 的 plugin.json、src/、scripts/reader_preflight.py 和 LICENSE 放在 workbench/plugins/yangmao.reader.pyaireader/0.1.0/。runtime/ 根为 python.exe 与 uv.exe；redist/ 根为 MicrosoftEdgeWebview2Setup.exe（Evergreen 引导安装器，安装时由它在线安装 WebView2 运行时；安装失败的报错文案必须带手动下载指路 https://go.microsoft.com/fwlink/p/?LinkId=2124703）。初始库用 checks/installed.py 的 seed() 生成，仅有空快照，不复制运营库。
 
 ~~~powershell
 $stage = (Resolve-Path '<暂存目录>').Path

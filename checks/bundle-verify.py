@@ -95,7 +95,7 @@ def distribution(stage):
     required = [
         Path("yangmao-ops-shell.exe"), Path("workbench/yangmao-ops.exe"), Path("workbench/runtime/python.exe"),
         Path("workbench/runtime/uv.exe"), Path("workbench/seed/ops.sqlite3"),
-        Path("redist/MicrosoftEdgeWebView2RuntimeInstallerX64.exe"),
+        Path("redist/MicrosoftEdgeWebview2Setup.exe"),
         reader / "plugin.json", reader / "src/pyaireader/sidecar.py", reader / "scripts/reader_preflight.py",
     ]
     missing = [str(p) for p in required if not (stage / p).is_file()]
