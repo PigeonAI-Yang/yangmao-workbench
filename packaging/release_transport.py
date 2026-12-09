@@ -301,9 +301,9 @@ class GitHubReleasesOrigin(PublicOrigin):
         return self.forge.api("releases", "--paginate")
 
     def draft_release(self, tag, create=False, notes=None):
-        for rel in self.releases_list():
-            if rel.get("tag_name") == tag and rel.get("draft") is True:
-                return rel
+        candidates = self.draft_candidates(tag)
+        if candidates:
+            return candidates[0]
         if not create:
             return None
         args = ["releases", "--method", "POST",
@@ -313,6 +313,106 @@ class GitHubReleasesOrigin(PublicOrigin):
         if notes is not None:
             args += ["-f", f"body={notes}"]
         return self.forge.api(*args)
+
+    def draft_candidates(self, tag):
+        """同版本 draft 候选消解（第八缺陷修复）。
+
+        匹配键是 name=="v"+version 且 draft==True——GitHub 在 draft 从无资产起步时
+        只生成占位 untagged-<hash> tag（不匹配 tag_name），但 name 在创建时就写入。
+        按创建时间倒序取最新；候选必须带版本指纹（versions__<v>__release.json 与
+        versions__<v>__notes.zh-CN.txt 两件按名在场），缺指纹或指纹指向别的版本即
+        判为流水线外写入（foreign）拒配——绝不在错版本草稿上续写。指纹不含
+        latest.json：它按周期重签，字节本该变。被跳过的草稿连同原因如实进回执，
+        发布成功后的 dedupe_cleanup 按守卫终局清理。
+        """
+        version = tag.lstrip("v")
+        fingerprints = {f"versions__{version}__release.json",
+                        f"versions__{version}__notes.zh-CN.txt"}
+        matched, skipped = [], []
+        for rel in self.releases_list():
+            if rel.get("draft") is not True:
+                continue
+            name_hit = rel.get("name") == f"v{version}"
+            tag_hit = rel.get("tag_name") == tag
+            if not (name_hit or tag_hit):
+                continue
+            if tag_hit and not name_hit:
+                # tag 命中但 name 偏离：形状不一致按流水线外写入拒配。
+                skipped.append({"id": rel["id"], "reason": "name_tag_mismatch",
+                                "name": rel.get("name"), "tag_name": rel.get("tag_name")})
+                continue
+            names = {a["name"] for a in rel.get("assets", [])}
+            if fingerprints <= names:
+                matched.append(rel)
+            else:
+                skipped.append({"id": rel["id"], "reason": "fingerprint_absent",
+                                "missing": sorted(fingerprints - names)})
+        # 创建时间倒序取最新（GitHub created_at 为 ISO8601 UTC，字典序即时间序）。
+        matched.sort(key=lambda r: r.get("created_at", ""), reverse=True)
+        for extra in matched[1:]:
+            skipped.append({"id": extra["id"], "reason": "superseded_by_newer_draft"})
+        self.last_draft_selection = {"tag": tag, "chosen": matched[0]["id"] if matched else None,
+                                     "skipped": skipped}
+        return matched
+
+    def delete_draft(self, rel_id):
+        result = command(self.forge.exe, ["api", "--hostname", "github.com",
+                                          f"repos/{self.repo}/releases/{rel_id}",
+                                          "--method", "DELETE"])
+        response(result, "删除重名草稿(发布后终局清理)")
+
+    def dedupe_cleanup(self, version, manifest_bytes):
+        """发布成功后的重名草稿终局清理（第八缺陷修复）。
+
+        三道守卫全过才许删：
+        (a) 该草稿的 Setup 资产 digest 与签名清单登记的 sha256 逐字一致——清单是
+            控制钥签发字节，这是权威锚，不跨草稿互证；
+        (b) versions__<v>__release.json 与 versions__<v>__notes.zh-CN.txt 两件
+            digest 与已发布同名件逐字一致（已发布件不可变，是最终事实面）；
+        (c) 只在 publish 完成之后运行（调用方保证）——发布前一律只选不删。
+        任一资产字节与权威锚分歧：硬停止 foreign_write_conflict，不删任何一件——
+        分歧意味着流水线外的东西动过这些草稿。资产缺失（未上传完的半成品草稿）
+        不构成分歧：跳过不删、如实记账，等下一轮处置。
+        """
+        payloads = manifest_bytes if isinstance(manifest_bytes, bytes) else manifest_bytes.encode("utf-8")
+        manifest = json.loads(payloads.decode("utf-8"))
+        inner = (json.loads(base64.b64decode(manifest["payload_base64"]).decode("utf-8"))
+                 if "payload_base64" in manifest else manifest)
+        setup_sha = inner["sha256"]
+        published = self.published_release(f"v{version}")
+        require(published is not None, f"v{version} 未发布，不许清理草稿")
+        pub_assets = self.assets_in(published)
+        outcome = {"deleted": [], "skipped": [], "version": version}
+        for rel in self.releases_list():
+            if rel.get("draft") is not True or rel.get("name") != f"v{version}":
+                continue
+            assets = self.assets_in(rel)
+            setup = assets.get(self.SETUP_FLAT)
+            if setup is None:
+                outcome["skipped"].append({"id": rel["id"], "reason": "setup_asset_absent"})
+                continue
+            remote = self.digest_of(setup)
+            require(remote == setup_sha,
+                    f"foreign_write_conflict：草稿 {rel['id']} 的安装包 digest 与签发清单不一致，拒绝清理")
+            diverged = False
+            incomplete = False
+            for logical in (f"versions__{version}__release.json", f"versions__{version}__notes.zh-CN.txt"):
+                mine, reference = assets.get(logical), pub_assets.get(logical)
+                if mine is None or reference is None:
+                    incomplete = True
+                    continue
+                require(self.digest_of(mine) == self.digest_of(reference),
+                        f"foreign_write_conflict：草稿 {rel['id']} 的 {logical} 与已发布件不一致，拒绝清理")
+                if self.digest_of(mine) != self.digest_of(reference):
+                    diverged = True
+            if diverged:  # require 已先行硬停；此分支仅为防御性明确
+                continue
+            if incomplete:
+                outcome["skipped"].append({"id": rel["id"], "reason": "fingerprint_asset_absent"})
+                continue
+            self.delete_draft(rel["id"])
+            outcome["deleted"].append(rel["id"])
+        return outcome
 
     def release_for(self, tag, create=False):
         # 兼容形状：已发布优先，其次 draft；create 只建 draft。
@@ -453,7 +553,8 @@ class GitHubReleasesOrigin(PublicOrigin):
             self.verify_uploaded(uploaded, data, len(data))
         # 上传响应核验之外再从 draft 资产清单回读一次（防上传响应失真）。
         rel2 = self.draft_release(f"v{version}")
-        require(rel2 is not None, "draft Release 上传后消失")
+        require(rel2 is not None,
+                f"草稿匹配为空：v{version} 上传后按 name/draft 匹配不到候选（核对草稿是否被删除或改名）")
         asset2 = self.assets_in(rel2).get(filename)
         require(asset2 is not None, f"draft 资产清单回读不到 {filename}")
         self.verify_uploaded(asset2, data, len(data))
@@ -491,7 +592,11 @@ class GitHubReleasesOrigin(PublicOrigin):
                                                   "--method", "PATCH", "-f", f"body={notes}"])
                 response(result, "收敛 Release 正文到签发说明")
                 rel = self.draft_release(f"v{version}")
-                require(rel is not None and rel.get("body") == notes, "Release 正文收敛后回读不一致")
+                require(rel is not None,
+                        f"草稿匹配为空：v{version} 正文收敛 PATCH 后按 name/draft 匹配不到候选"
+                        "（untagged 占位 tag 下 tag_name 不构成匹配键；核对草稿是否被删除或改名）")
+                require(rel.get("body") == notes,
+                        "PATCH 未生效：正文收敛后回读与签发说明不一致（草稿匹配正常，写入未落盘）")
         assets = self.assets_in(rel)
         expect = [
             (self.asset_name(f"versions/{version}/release.json"), record_bytes),
