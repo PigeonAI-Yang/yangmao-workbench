@@ -95,6 +95,22 @@
       "outputs": []
     },
     {
+      "name": "fetch-webview2-bootstrapper",
+      "argv": [
+        "python",
+        "{stage}/src/packaging/fetch_webview2_bootstrapper.py",
+        "--redist",
+        "{stage}/redist",
+        "--witness",
+        "{stage}/webview2-bootstrapper.json"
+      ],
+      "timeout_seconds": 600,
+      "outputs": [
+        "{stage}/redist/MicrosoftEdgeWebview2Setup.exe",
+        "{stage}/webview2-bootstrapper.json"
+      ]
+    },
+    {
       "name": "assemble-stage",
       "comment": "按文档暂存布局拼装:双 exe/bundle.json/update.json/assets/site/docs/seed/plugins/runtime/redist",
       "argv": [

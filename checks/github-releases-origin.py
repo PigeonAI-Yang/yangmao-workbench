@@ -192,9 +192,11 @@ def main():
         # T7: incomplete draft refused at switch — missing setup asset
         v3_url = f"https://github.com/{repo}/releases/download/v0.1.5/YangmaoWorkbench-Setup-x64.exe"
         manifest3 = sealed_manifest("0.1.5", v3_url)
-        origin.create("versions/0.1.5/latest.json", manifest3, "application/json")
+        # 上传顺序镜生产：release.json（指纹）先行,其后 notes/latest/setup——
+        # 半成品草稿在指纹守卫下的续办语义依赖这个顺序。
         origin.create("versions/0.1.5/release.json", record, "application/json")
         origin.create("versions/0.1.5/notes.zh-CN.txt", b"n3", "text/plain")
+        origin.create("versions/0.1.5/latest.json", manifest3, "application/json")
         try:
             origin.switch(manifest3, None)
             check("T7 incomplete draft refused at switch", False, "no error raised")
@@ -248,6 +250,84 @@ def main():
             check("T10 legacy mutable index write hard-blocked", False, "no error raised")
         except Blocked as e:
             check("T10 legacy mutable index write hard-blocked", True, "Blocked")
+
+        # ---- 上传重试/超时纪律（传输修复格二）----
+        behavior_file = tmp / "gh-behavior.json"
+        os.environ["GH_FIXTURE_BEHAVIOR"] = str(behavior_file)
+
+        def behave(asset, kind, extra=None):
+            spec = {asset: {"kind": kind}}
+            if extra:
+                spec[asset].update(extra)
+            behavior_file.write_text(json.dumps(spec), encoding="utf-8")
+
+        # T11 fail_once：首次 POST 失败且服务端无资产——恰好一次重试后成功,
+        # draft 里恰好一件资产,字节正确。
+        asset116 = "versions__0.1.6__notes.zh-CN.txt"
+        behave(asset116, "fail_once")
+        n116 = "重试成功稿".encode("utf-8")
+        origin.create("versions/0.1.6/notes.zh-CN.txt", n116, "text/plain")
+        rel6 = json.loads(state.read_text(encoding="utf-8"))["releases"]["v0.1.6"]
+        check("T11 fail_once retried exactly once to success",
+              len(rel6["assets"]) == 1 and rel6["assets"][0]["name"] == asset116,
+              f"assets={len(rel6['assets'])}")
+        check("T11b retried asset bytes correct",
+              rel6["assets"][0]["digest"] == "sha256:" + sha(n116), "")
+
+        # T12 drop_after_commit：资产已提交但响应丢失——回读命中同一字节,
+        # 不再发第二次 POST(行为计数仍 1),按成功收口。
+        asset117 = "versions__0.1.7__notes.zh-CN.txt"
+        behave(asset117, "drop_after_commit")
+        n117 = "响应丢失稿".encode("utf-8")
+        origin.create("versions/0.1.7/notes.zh-CN.txt", n117, "text/plain")
+        rel7 = json.loads(state.read_text(encoding="utf-8"))["releases"]["v0.1.7"]
+        consumed = json.loads(behavior_file.read_text(encoding="utf-8")).get(asset117, {})
+        check("T12 drop_after_commit readback success without second POST",
+              len(rel7["assets"]) == 1 and consumed.get("count") == 1,
+              f"assets={len(rel7['assets'])} count={consumed.get('count')}")
+
+        # T13 fail_always：两次 POST 都失败且服务端无资产——硬停,不静默。
+        asset118 = "versions__0.1.8__notes.zh-CN.txt"
+        behave(asset118, "fail_always")
+        try:
+            origin.create("versions/0.1.8/notes.zh-CN.txt", b"x", "text/plain")
+            check("T13 fail_always hard-stops after one retry", False, "no error raised")
+        except Blocked as e:
+            rel8 = json.loads(state.read_text(encoding="utf-8"))["releases"].get("v0.1.8", {})
+            check("T13 fail_always hard-stops after one retry", len(rel8.get("assets", [])) == 0,
+                  str(e)[:60])
+
+        # T14 foreign_bytes：失败后回读发现服务端已有不一致字节——foreign-write 硬停,
+        # 不删不覆盖(资产原文保留)。
+        asset119 = "versions__0.1.9__notes.zh-CN.txt"
+        behave(asset119, "foreign_bytes")
+        try:
+            origin.create("versions/0.1.9/notes.zh-CN.txt", b"mine", "text/plain")
+            check("T14 foreign bytes trigger foreign_write hard-stop", False, "no error raised")
+        except Blocked as e:
+            rel9 = json.loads(state.read_text(encoding="utf-8"))["releases"].get("v0.1.9", {})
+            foreign_intact = bool(rel9.get("assets")) and rel9["assets"][0]["digest"] == "sha256:" + sha(b"foreign")
+            check("T14 foreign bytes trigger foreign_write hard-stop",
+                  foreign_intact and "foreign_write" in str(e), str(e)[:60])
+
+        os.environ.pop("GH_FIXTURE_BEHAVIOR", None)
+        if behavior_file.exists():
+            behavior_file.unlink()
+
+        # T15 超时时长推导：小文件走 600 兜底,大文件按 250KB/s 两倍余量放大,
+        # 环境变量覆写一律优先。
+        from release_transport import upload_timeout_for, effective_timeout
+        check("T15 small upload keeps 600s floor",
+              upload_timeout_for(1024) == 600 and upload_timeout_for(120 * 1024 * 1024) == 984,
+              f"small={upload_timeout_for(1024)} 110mib={upload_timeout_for(120*1024*1024)}")
+        check("T15b 394MiB-class upload no longer dies at 600s",
+              upload_timeout_for(394 * 1024 * 1024) > 600,
+              f"394mib={upload_timeout_for(394*1024*1024)}")
+        os.environ["YANGMAO_RELEASE_TIMEOUT_SECONDS"] = "77"
+        check("T15c env override wins over size math", effective_timeout(3000) == 77, "")
+        os.environ.pop("YANGMAO_RELEASE_TIMEOUT_SECONDS", None)
+        check("T15d no override falls back to computed", effective_timeout(3000) == 3000
+              and effective_timeout() == 600, "")
 
         server.shutdown()
 

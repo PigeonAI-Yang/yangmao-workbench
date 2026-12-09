@@ -239,6 +239,30 @@ def build(request_path, build_config_path, workspace, state_path=None, runner_co
             "彩排证据目录里存在与本次 rollback_from 不符的证据文件；换干净 workspace 或先核对")
     if evidence_items:
         receipt["rollback_evidence"] = evidence_items
+    # WebView2 bootstrapper 链内见证（瘦身裁决）：makensis 前置步骤下载核验
+    # 并留证，回执必须登记实际入包的确切字节身份——缺席即硬失败。
+    witness_path = workspace / "webview2-bootstrapper.json"
+    require(witness_path.is_file(),
+            f"缺少 WebView2 bootstrapper 链内见证 {witness_path}——fetch 步未完成即不得签发构建回执")
+    witness = json.loads(witness_path.read_bytes())
+    require(witness.get("schema") == "workbench.webview2-bootstrapper.v1", "bootstrapper 见证形状未知")
+    require(witness.get("name") == "MicrosoftEdgeWebview2Setup.exe", "bootstrapper 见证登记的文件名不符")
+    flow.digest(witness.get("sha256", ""))
+    require(type(witness.get("size")) is int and 0 < witness["size"] < 32 * 1024 * 1024,
+            "bootstrapper 见证登记的大小无效")
+    require("Microsoft Corporation" in (witness.get("authenticode_signer") or ""),
+            "bootstrapper 见证登记的签名者不是 Microsoft Corporation")
+    boot_exe = workspace / "redist" / witness["name"]
+    require(boot_exe.is_file(), f"bootstrapper 实物不在 redist:{boot_exe}")
+    require(boot_exe.stat().st_size == witness["size"] and sha256_file(boot_exe) == witness["sha256"],
+            "bootstrapper 实物字节与链内见证不符——拒绝拿改动过的字节签发")
+    receipt["webview2_bootstrapper"] = {
+        "name": witness["name"],
+        "source_url": witness.get("source_url"),
+        "sha256": witness["sha256"],
+        "size": witness["size"],
+        "authenticode_signer": witness["authenticode_signer"],
+    }
     # 工具链身份留痕（CTO 裁决：未来审计「这版是哪条链产的」必须有据）
     receipt["toolchain"] = {"snapshot": request["snapshot"]}
     if runner_commit:
