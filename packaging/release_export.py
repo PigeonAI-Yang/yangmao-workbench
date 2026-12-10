@@ -133,6 +133,49 @@ def cleanup_stale_key_dirs(base=None, max_age_seconds=3600):
     return removed
 
 
+# ---- 第十二缺陷增补语义(PR#11 格六,CTO 案卷定稿)----
+# display/平台面三键允许同批次号增补重登记:0.1.4 事故实证登记一旦漏签
+# push_release_docs/merge_release_docs 等键,发行链停 waiting_for_display 且
+# 无任何补救路径(增补批次被「已发布需求」闸拒收、同批次重登记被反漂移闸拒、
+# 空批次被 1-100 条闸拒)。增补通道只放行新增的授权键值,其余字段逐字一致。
+# 生效时点鸡生蛋如实记账:导出器从冻结快照执行,本修复从「修复合入后的下一个
+# 快照」起的批次生效;修复合入前已冻结的旧快照批次不受用。
+AUGMENTABLE_ACTIONS = {"github_release", "push_release_docs", "merge_release_docs"}
+IMMUTABLE_ROW_KEYS = {"id", "source", "request_ref", "pr", "accepted_head", "accepted",
+                      "acceptance_ref", "kind", "note", "migration"}
+IMMUTABLE_TOP_KEYS = {"schema", "repo", "batch", "expires_at", "snapshot", "snapshot_acceptance_ref"}
+
+
+def augmentation_diff(prior_record, new_record):
+    """若 new_record 相对 prior_record 仅是 authorization 增补,返回逐键增补清单;
+    否则返回 None。增补形状:不可变字段逐字一致,authorization 只允许在
+    display/平台面三键上「从无到出现/非空」,已有键值不得变动。"""
+    for key in IMMUTABLE_TOP_KEYS:
+        if prior_record.get(key) != new_record.get(key):
+            return None
+    prior_rows = prior_record.get("requests") or []
+    new_rows = new_record.get("requests") or []
+    if len(prior_rows) != len(new_rows) or not prior_rows:
+        return None
+    added = []
+    for prow, nrow in zip(prior_rows, new_rows):
+        for key in IMMUTABLE_ROW_KEYS:
+            if prow.get(key) != nrow.get(key):
+                return None
+        pauth = prow.get("authorization") or {}
+        nauth = nrow.get("authorization") or {}
+        for key, value in pauth.items():
+            if nauth.get(key) != value:
+                return None  # 已有键值漂移照旧拒绝
+        for key, value in nauth.items():
+            if key in pauth:
+                continue
+            if key not in AUGMENTABLE_ACTIONS or not value:
+                return None  # 只允许 display/平台面三键的非空新增
+            added.append({"id": nrow.get("id"), "action": key})
+    return added if added else None
+
+
 def export_intent(record, runner_dir, *, key_pem_bytes=None, signer_pem_path=None, now=None):
     """Validate + seal one acceptance record into runner_dir/inbox/<batch>/intent.signed.json.
 
@@ -144,6 +187,7 @@ def export_intent(record, runner_dir, *, key_pem_bytes=None, signer_pem_path=Non
     batch = record["batch"]
     inbox = (root / "inbox" / batch).resolve()
     require(str(inbox).startswith(str(root)), "批次编号不得逃逸 runner_dir")
+    added_keys = None
     intent = validate_record(record, record["repo"])
     # 与 signer.seal 完全同一序列化(separators、非 sort_keys)——payload 哈希才能与
     # 已签信封逐字节比对,断线补办与幂等判定才有意义。
@@ -156,9 +200,22 @@ def export_intent(record, runner_dir, *, key_pem_bytes=None, signer_pem_path=Non
         prior = json.loads(marker.read_bytes())
         if prior.get("intent_sha256") == digest and prior.get("record_sha256") == record_sha256(record):
             return {"status": "already_sealed", "batch": batch, "intent_sha256": digest, "drift_refused": False}
-        raise Blocked(f"批次 {batch} 的验收登记内容已变化(提交或授权漂移),拒绝覆盖签发;"
-                      f"请由 CTO 核对后换批次登记 (prior={prior.get('intent_sha256')} now={digest})")
-    if existing.is_file():
+        # 第十二缺陷增补通道(PR#11 格六):登记漂移首先核对是否纯 authorization 增补——
+        # display/平台面三键允许同批次号增补重登记,不可变字段逐字一致且已有键值不动。
+        # 增补成立则放行重新签发;任何其他漂移照旧拒绝。增补比对需要首次登记的完整
+        # record,快照存放于 export-record-content.json(随首次签发落盘)。
+        snapshot_path = inbox / "export-record-content.json"
+        added = None
+        if snapshot_path.is_file():
+            prior_record = json.loads(snapshot_path.read_bytes())
+            added = augmentation_diff(prior_record, record)
+        if added is None:
+            raise Blocked(f"批次 {batch} 的验收登记内容已变化(提交或授权漂移),拒绝覆盖签发;"
+                          f"请由 CTO 核对后换批次登记 (prior={prior.get('intent_sha256')} now={digest})")
+        # 增补成立:走正常签发路径覆盖 intent(新增授权键进签名意图),marker 与快照同步更新。
+        # 日志形状:增补逐键清单随返回回执落账,归因证据随批留痕。
+        added_keys = added
+    if existing.is_file() and added_keys is None:
         # 断线补办:intent 已落盘但 marker 未写(上次在两者间中断)。
         # 绝不盲覆盖——解开已签信封比对 payload 内容;一致只补 marker,不一致按漂移拒。
         try:
@@ -169,16 +226,25 @@ def export_intent(record, runner_dir, *, key_pem_bytes=None, signer_pem_path=Non
         except (ValueError, KeyError, OSError) as exc:
             raise Blocked(f"批次 {batch} 的 inbox 里已有无法识别的 intent.signed.json,拒绝覆盖:{exc}")
         if prior_digest != digest:
-            raise Blocked(f"批次 {batch} 已签发的意图内容与本次登记不符(提交或授权漂移),拒绝覆盖;"
-                          f"请由 CTO 核对后换批次登记 (prior={prior_digest} now={digest})")
-        meta = {"batch": batch, "intent_sha256": digest, "record_sha256": record_sha256(record),
+            snapshot_path = inbox / "export-record-content.json"
+            added = None
+            if snapshot_path.is_file():
+                added = augmentation_diff(json.loads(snapshot_path.read_bytes()), record)
+            if added is None:
+                raise Blocked(f"批次 {batch} 已签发的意图内容与本次登记不符(提交或授权漂移),拒绝覆盖;"
+                              f"请由 CTO 核对后换批次登记 (prior={prior_digest} now={digest})")
+            added_keys = added  # augmentation: fall through to seal
+        if added_keys is not None:
+            pass  # 增补成立:重签覆盖 intent,不做仅补 marker 的假恢复
+        else:
+            meta = {"batch": batch, "intent_sha256": digest, "record_sha256": record_sha256(record),
                 "exported_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
                 "recovered": True}
-        tmpm = inbox / "export-record.json.tmp"
-        tmpm.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmpm, marker)
-        return {"status": "already_sealed", "batch": batch, "intent_sha256": digest,
-                "drift_refused": False, "recovered_marker": True}
+            tmpm = inbox / "export-record.json.tmp"
+            tmpm.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmpm, marker)
+            return {"status": "already_sealed", "batch": batch, "intent_sha256": digest,
+                    "drift_refused": False, "recovered_marker": True}
 
     if key_pem_bytes is None and signer_pem_path is None:
         raise Blocked("缺少控制钥注入材料:export 只接受一次性注入,不读常驻路径")
@@ -207,7 +273,16 @@ def export_intent(record, runner_dir, *, key_pem_bytes=None, signer_pem_path=Non
     tmpm = inbox / "export-record.json.tmp"
     tmpm.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     os.replace(tmpm, marker)
-    return {"status": "sealed", "batch": batch, "intent_sha256": digest, "drift_refused": False}
+    # 增补语义凭据:完整登记随签发快照落盘——它是今后增补比对的唯一权威旧本,
+    # 不靠 registry 侧重读(重登记后 registry 已是新本)。
+    snapshot_tmp = inbox / "export-record-content.json.tmp"
+    snapshot_tmp.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+    os.replace(snapshot_tmp, inbox / "export-record-content.json")
+    outcome = {"status": "sealed", "batch": batch, "intent_sha256": digest, "drift_refused": False}
+    if added_keys is not None:
+        outcome["augmentation"] = added_keys
+        outcome["status"] = "augmented_resealed"
+    return outcome
 
 
 def reconcile(registry_dir, runner_dir, *, key_pem_bytes=None, signer_pem_path=None):

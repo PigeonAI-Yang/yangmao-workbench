@@ -158,6 +158,45 @@ def main():
               outs1[0]["status"] == "sealed" and outs2[0]["status"] == "already_sealed",
               f"{outs1[0]['status']}/{outs2[0]['status']}")
 
+        # --- T7 增补通道(PR#11 格六):display 键缺失登记的增补重登记 ---
+        # 0.1.4 事故形状复现:首次登记缺 push_release_docs,增补重登记补键——
+        # 增补成立则重新签发,信封 payload 含新授权键,签名重新验过。
+        base7 = record(batch="WB-T7")
+        out7a = ex.export_intent(base7, runner, key_pem_bytes=pem)
+        check("T7 initial seal of complete record", out7a["status"] == "sealed", out7a["status"])
+
+        aug7 = record(batch="WB-T7")
+        aug7["requests"][0]["authorization"]["push_release_docs"] = "auth-display-1"
+        out7b = ex.export_intent(aug7, runner, key_pem_bytes=pem)
+        check("T7a display-key augmentation reseals",
+              out7b["status"] == "augmented_resealed"
+              and out7b.get("augmentation") == [{"id": "OWNER-1", "action": "push_release_docs"}],
+              str(out7b.get("status")))
+        env7 = json.loads((runner / "inbox" / "WB-T7" / "intent.signed.json").read_bytes())
+        payload7 = json.loads(base64.b64decode(env7["payload_base64"]))
+        check("T7b resealed intent carries the new authorization key",
+              payload7["requests"][0]["authorization"].get("push_release_docs") == "auth-display-1", "")
+        verified7 = flow.opened(key.public_key(), (runner / "inbox" / "WB-T7" / "intent.signed.json").read_bytes())
+        check("T7c resealed signature verifies", verified7["batch"] == "WB-T7", "")
+        out7c = ex.export_intent(aug7, runner, key_pem_bytes=pem)
+        check("T7d augmented record idempotent on repeat", out7c["status"] == "already_sealed", out7c["status"])
+
+        # T7e: 非 display 键(merge/package/publish 核心授权)的新增不属于增补——
+        # 首次登记缺 publish 的批次,补 publish 重登记必须照旧拒(防增补通道被滥用
+        # 扩大核心授权面;publish 缺失的批次只能换号重登记)。
+        core_lacking = record(batch="WB-T8")
+        del core_lacking["requests"][0]["authorization"]["publish"]
+        out8a = ex.export_intent(core_lacking, runner, key_pem_bytes=pem)
+        check("T8 seal core-lacking baseline", out8a["status"] == "sealed", out8a["status"])
+        core_aug = record(batch="WB-T8")  # full publish key present now
+        try:
+            ex.export_intent(core_aug, runner, key_pem_bytes=pem)
+            check("T7e core authorization addition refused as drift", False, "no error raised")
+        except flow.Blocked as exc:
+            check("T7e core authorization addition refused as drift",
+                  "漂移" in str(exc) or "变化" in str(exc), str(exc)[:60])
+
+
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

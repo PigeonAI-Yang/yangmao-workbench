@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import time
 from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
 from urllib.request import build_opener, HTTPRedirectHandler, Request
@@ -319,6 +320,15 @@ class GitHubReleasesOrigin(PublicOrigin):
         require(rel.get("draft") is not True, f"Release {tag} 未发布，不能作为公开证据")
         return rel
 
+    def release_by_id(self, rel_id):
+        """按 id 取权威 Release 快照（含资产清单）。draft 的 LIST 内嵌资产可能滞后，
+        匹配判定必须以逐候选 GET 为准（PR#11 格二）。"""
+        result = command(self.forge.exe, ["api", "--hostname", "github.com",
+                                          f"repos/{self.repo}/releases/{rel_id}"])
+        if result.returncode and "404" in result.stderr:
+            return None
+        return response(result, "按 id 读取 Release 权威快照")
+
     def releases_list(self):
         return self.forge.api("releases", "--paginate")
 
@@ -334,7 +344,18 @@ class GitHubReleasesOrigin(PublicOrigin):
                 "-F", "generate_release_notes=false"]
         if notes is not None:
             args += ["-f", f"body={notes}"]
-        return self.forge.api(*args)
+        created = self.forge.api(*args)
+        # PR#11 格四 untagged 替换防御一针：GitHub draft 在无资产时的 git ref 为
+        # untagged-<hash> 占位属正常形状，但 tag_name 元数据必须等于所求——v0.1.4
+        # 事故中 474938610 的 tag_name 被静默替换成占位串（机理未完全归因），带病
+        # 前进会把资产传进一个发布不出正确 tag 的草稿。创建后即刻回读权威快照，
+        # tag_name 非所求即如实中断，绝不带病前进。
+        fresh = self.release_by_id(created["id"])
+        require(fresh is not None, f"draft {created['id']} 创建后即刻回读为空，如实中断")
+        require(fresh.get("tag_name") == tag,
+                f"draft {created['id']} 创建后 tag_name={fresh.get('tag_name')} 非所求 {tag}"
+                "（untagged 占位替换），如实中断不带病前进")
+        return created
 
     def draft_candidates(self, tag):
         """同版本 draft 候选消解（第八缺陷修复）。
@@ -361,13 +382,27 @@ class GitHubReleasesOrigin(PublicOrigin):
         fingerprints = {f"versions__{version}__release.json",
                         f"versions__{version}__notes.zh-CN.txt"}
         matched, skipped = [], []
-        for rel in self.releases_list():
-            if rel.get("draft") is not True:
+        evidence = []
+        for listed in self.releases_list():
+            if listed.get("draft") is not True:
                 continue
-            name_hit = rel.get("name") == f"v{version}"
-            tag_hit = rel.get("tag_name") == tag
+            name_hit = listed.get("name") == f"v{version}"
+            tag_hit = listed.get("tag_name") == tag
             if not (name_hit or tag_hit):
                 continue
+            # PR#11 格二：LIST 端点的内嵌 assets 不可信——v0.1.4 事故实证 matcher
+            # 纸面必然命中而实际未接管，唯一候选解释是 LIST 内嵌资产新鲜度窗口。
+            # LIST 仅作 id 枚举，逐候选 GET /releases/{id} 取权威资产清单再判指纹；
+            # 每次匹配把全部候选快照与逐格判定写进回执（归因证据随批留痕）。
+            rel = self.release_by_id(listed["id"])
+            if rel is None:
+                skipped.append({"id": listed["id"], "reason": "candidate_vanished_on_get"})
+                evidence.append({"id": listed["id"], "name": listed.get("name"),
+                                 "tag_name": listed.get("tag_name"), "verdict": "vanished"})
+                continue
+            evidence.append({"id": rel["id"], "name": rel.get("name"), "tag_name": rel.get("tag_name"),
+                             "created_at": rel.get("created_at"),
+                             "assets": sorted(a.get("name") for a in rel.get("assets", []))})
             if tag_hit and not name_hit:
                 # tag 命中但 name 偏离：形状不一致按流水线外写入拒配。
                 skipped.append({"id": rel["id"], "reason": "name_tag_mismatch",
@@ -400,7 +435,7 @@ class GitHubReleasesOrigin(PublicOrigin):
         for extra in matched[1:]:
             skipped.append({"id": extra["id"], "reason": "superseded_by_newer_draft"})
         self.last_draft_selection = {"tag": tag, "chosen": matched[0]["id"] if matched else None,
-                                     "skipped": skipped}
+                                     "skipped": skipped, "candidates": evidence}
         return matched
 
     def delete_draft(self, rel_id):
@@ -431,8 +466,13 @@ class GitHubReleasesOrigin(PublicOrigin):
         require(published is not None, f"v{version} 未发布，不许清理草稿")
         pub_assets = self.assets_in(published)
         outcome = {"deleted": [], "skipped": [], "version": version}
-        for rel in self.releases_list():
-            if rel.get("draft") is not True or rel.get("name") != f"v{version}":
+        for listed in self.releases_list():
+            if listed.get("draft") is not True or listed.get("name") != f"v{version}":
+                continue
+            # PR#11 格二同格:删除守卫同样以逐候选 GET 的权威资产为准,不用 LIST 内嵌。
+            rel = self.release_by_id(listed["id"])
+            if rel is None:
+                outcome["skipped"].append({"id": listed["id"], "reason": "candidate_vanished_on_get"})
                 continue
             assets = self.assets_in(rel)
             setup = assets.get(self.SETUP_FLAT)
@@ -746,15 +786,33 @@ class GitHubReleasesOrigin(PublicOrigin):
         require(int(latest_asset.get("size", -1)) == len(raw)
                 and self.digest_of(latest_asset) == hashlib.sha256(raw).hexdigest(),
                 "draft 内 latest.json 与本次签名清单不一致，拒绝发布")
+        # 第十一缺陷修复（PR#11 格一）：PATCH 必须显式带 tag_name——v0.1.4 事故实证，
+        # 不传 tag_name 的 draft（其 git ref 被 untagged-<hash> 占位替换机理未明）发布
+        # 后建出字面 untagged 标签，发布后无任何补救环节。目标 commitish 一并核对：
+        # release.json 若无 target_commitish 则回退 main（既有形状不收缩）。
+        # target_commitish 以 main 为签发目标（流水线快照即 main 头部）；
+        # 发布前 prepublish 已核签名清单指纹，commitish 偏离由 GitHub 按 ref 校验拒绝。
+        commitish = "main"
         result = command(self.forge.exe, ["api", "--hostname", "github.com",
                                           f"repos/{self.repo}/releases/{draft['id']}",
                                           "--method", "PATCH", "-F", "draft=false",
+                                          "-f", f"tag_name={tag}",
+                                          "-f", f"target_commitish={commitish}",
                                           "-f", "make_latest=true"])
         rel2 = response(result, "发布版本 Release(原子切换)")
         require(rel2.get("draft") is False, "GitHub 未确认发布状态")
-        # 发布后实证：客户端 latest 重定向必须已指向本版。
-        visible = self.read("latest.json", MAX_MANIFEST)
-        require(visible == raw, "发布后客户端 latest 重定向尚未指向本版清单")
+        require(rel2.get("tag_name") == tag,
+                f"发布后 tag_name={rel2.get('tag_name')} 与签发版本 {tag} 不符（untagged 占位未消解），如实中断")
+        # 发布后实证：客户端 latest 重定向必须已指向本版。公开 CDN/重定向链传播有
+        # 延迟，5x10s 有限重试窗口内回读（每次间隔 10 秒，超时如实中断不猜）。
+        visible = None
+        for attempt in range(5):
+            visible = self.read("latest.json", MAX_MANIFEST)
+            if visible == raw:
+                break
+            if attempt < 4:
+                time.sleep(10)
+        require(visible == raw, "发布后客户端 latest 重定向在重试窗口内尚未指向本版清单")
 
     def write_pointer(self, name, raw, token):
         require(name == "latest.json", "GitHub Releases 发行源只切换 latest.json 索引")
