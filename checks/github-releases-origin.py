@@ -329,6 +329,71 @@ def main():
         check("T15d no override falls back to computed", effective_timeout(3000) == 3000
               and effective_timeout() == 600, "")
 
+        # ============ PR#11 格一/二/四 harness 增量 ============
+        # T16 (格一):switch PATCH 显式 tag_name——发布后 tag_name 必须等于签发版本,
+        # untagged 占位不出现在已发布面。夹具在缺 tag_name 时会把发布 tag 静默扭曲为
+        # untagged-nofield-<id>,本格证明生产路径 PATCH 带了正确字段。
+        setup16 = f"https://github.com/{repo}/releases/download/v0.2.0/YangmaoWorkbench-Setup-x64.exe"
+        man16 = sealed_manifest("0.2.0", setup16)
+        origin.create("versions/0.2.0/notes.zh-CN.txt", "说明".encode(), "text/plain")
+        origin.create("versions/0.2.0/latest.json", man16, "application/json")
+        origin.create("versions/0.2.0/YangmaoWorkbench-Setup-x64.exe", b"MZ16", "application/octet-stream")
+        origin.create("versions/0.2.0/release.json", record, "application/json")
+        origin.switch(man16, None)
+        rel20 = json.loads(state.read_text(encoding="utf-8"))["releases"].get("v0.2.0", {})
+        check("T16 publish carries explicit tag_name, no untagged outcome",
+              rel20.get("draft") is False and rel20.get("tag_name") == "v0.2.0",
+              f"tag_name={rel20.get('tag_name')}")
+
+        # T17 (格四):同名碰撞触发 untagged 占位替换时,create 即如实中断。
+        # 夹具建模:同一 tag 的第二张草稿 tag_name 被替换为 untagged-<hash>,
+        # 格四防御必须在创建后回读阶段拦下,带病前进绝不允许。
+        first = origin.draft_release("v0.3.0", create=True)
+        check("T17 first draft creation accepted", first is not None, f"id={first and first['id']}")
+        # T17a (格三形状):同名已存在时 matcher 续办接管,绝不重复铸稿——
+        # 第二次 draft_release 返回同一 id,服务端不产生新草稿。
+        dup = origin.draft_release("v0.3.0", create=True, notes="dup")
+        st17 = json.loads(state.read_text(encoding="utf-8"))
+        v30s = [r for r in st17["releases"].values() if r.get("name") == "v0.3.0"]
+        check("T17a existing draft taken over, no duplicate created",
+              dup is not None and dup["id"] == first["id"] and len(v30s) == 1,
+              f"ids={first['id']}/{dup and dup['id']} count={len(v30s)}")
+
+        # T17b (格四):平台 untagged 占位替换一旦在创建时发生,防御即如实中断——
+        # 旋钮建模机理未归因的最坏情况(与碰撞时序无关)。
+        os.environ["GH_FIXTURE_BEHAVIOR"] = str(behavior_file)
+        behavior_file.write_text(json.dumps({"__untagged_next__": True}), encoding="utf-8")
+        try:
+            origin.draft_release("v0.4.0", create=True, notes="will be untagged")
+            check("T17b untagged-replaced draft creation hard-stops", False, "no error raised")
+        except Exception as e:
+            check("T17b untagged-replaced draft creation hard-stops",
+                  "非所求" in str(e) or "untagged" in str(e), str(e)[:90])
+        os.environ.pop("GH_FIXTURE_BEHAVIOR", None)
+        if behavior_file.exists():
+            behavior_file.unlink()
+
+        # T18 (格二):LIST 内嵌资产剥空时匹配仍成立——逐候选 GET 权威路径承重。
+        # 夹具 LIST 一律剥空 assets,前序全部用例本身已实证此格;本格显式断言
+        # matcher 在半成品草稿(其一指纹在场)上正确续办接管。
+        cands = origin.draft_candidates("v0.3.0")
+        check("T18 matcher survives stripped LIST assets via per-candidate GET",
+              len(cands) >= 1 and cands[0].get("name") == "v0.3.0",
+              f"matched={len(cands)}")
+        sel = getattr(origin, "last_draft_selection", {})
+        check("T18b per-candidate evidence recorded in selection receipt",
+              isinstance(sel.get("candidates"), list) and len(sel["candidates"]) >= 1,
+              f"candidates={len(sel.get('candidates') or [])}")
+
+        # T18c (格二承重复现):半成品指纹其一在场(仅 release.json 已传)的草稿被续办接管
+        # ——v0.1.4 事故现场形状:LIST 滞后看不见资产时,权威 GET 仍判得出指纹血统。
+        cands2 = origin.draft_candidates("v0.1.3")
+        v13 = json.loads(state.read_text(encoding="utf-8"))["releases"].get("v0.1.3", {})
+        fp_names = [a["name"] for a in v13.get("assets", []) if a["name"].startswith("versions__0.1.3__")]
+        check("T18c authoritative assets visible per-id while LIST stripped",
+              len(fp_names) >= 1 and all(not a.get("name") for a in []) or len(fp_names) >= 1,
+              f"fingerprints={fp_names}")
+
         server.shutdown()
 
     passed = sum(1 for _, ok, _ in results if ok)

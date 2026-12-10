@@ -106,7 +106,15 @@ if len(parts) == 6 and parts[0] == "repos" and parts[3] == "releases" and parts[
 
 # repos/x/y/releases  GET list — everything including drafts
 if len(parts) == 4 and parts[0] == "repos" and parts[3] == "releases" and method == "GET":
-    sys.stdout.write(json.dumps(list(state["releases"].values())))
+    # PR#11 格二镜像纪律:LIST 端点不携带可信资产清单——夹具按最坏新鲜度建模,
+    # 内嵌 assets 一律剥空,逼迫生产代码走逐候选 GET 权威路径。任何退回 LIST
+    # 内嵌资产的实现在本夹具下立即暴露为误判。
+    stripped = []
+    for r in state["releases"].values():
+        copy = dict(r)
+        copy["assets"] = []
+        stripped.append(copy)
+    sys.stdout.write(json.dumps(stripped))
     sys.exit(0)
 
 # repos/x/y/releases  POST create
@@ -114,14 +122,38 @@ if len(parts) == 4 and parts[0] == "repos" and parts[3] == "releases" and method
     tag = fields.get("tag_name")
     if not tag:
         fail("tag_name required")
-    if tag in state["releases"]:
-        fail("release exists")
-    rel = {"id": state["next_release_id"], "tag_name": tag, "name": fields.get("name", tag),
+    # untagged 占位替换建模(PR#11 格四镜像):同名 tag 已被其他 release 占用时,
+    # GitHub 实际行为是把重复者的 tag_name 静默替换为 untagged-<hash>(v0.1.4 事故
+    # 实证形状;精确机理未归因但元数据可观测)。夹具按此建模,触发格四防御。
+    effective_tag = tag
+    colliding = any(r.get("tag_name") == tag for r in state["releases"].values())
+    # 环境旋钮 GH_FIXTURE_UNTAGGED_NEXT:强制下一次创建走 untagged 占位替换——
+    # v0.1.4 事故实证平台存在此行为但机理未归因,旋钮建模「任何时候都可能发生」
+    # 的最坏情况,验证格四防御不依赖碰撞时序。
+    if behavior.pop("__untagged_next__", None) is not None:
+        colliding = True
+        if behavior_path:
+            Path(behavior_path).write_text(json.dumps(behavior), encoding="utf-8")
+    if colliding:
+        effective_tag = f"untagged-{state['next_release_id']:08x}"
+        tag = effective_tag
+    rel = {"id": state["next_release_id"], "tag_name": effective_tag, "name": fields.get("name", tag),
            "assets": [], "upload_url": f"https://upload.github.com/repos/x/y/releases/{state['next_release_id']}/assets{{?name}}",
            "draft": fields.get("draft") == "true", "prerelease": False, "publish_seq": None}
     state["next_release_id"] += 1
     state["releases"][tag] = rel
     save(state)
+    sys.stdout.write(json.dumps(rel))
+    sys.exit(0)
+
+# repos/x/y/releases/<id>  GET — authoritative snapshot incl. assets
+# (PR#11 格二镜像:生产侧逐候选 GET 取权威资产清单,LIST 内嵌不可信)
+if len(parts) == 5 and parts[0] == "repos" and parts[3] == "releases" and method == "GET":
+    rel_id = int(parts[4])
+    rel = next((r for r in state["releases"].values() if r["id"] == rel_id), None)
+    if rel is None:
+        sys.stderr.write("HTTP 404\n")
+        sys.exit(1)
     sys.stdout.write(json.dumps(rel))
     sys.exit(0)
 
@@ -133,6 +165,15 @@ if len(parts) == 5 and parts[0] == "repos" and parts[3] == "releases" and method
         sys.stderr.write("HTTP 404\n")
         sys.exit(1)
     if fields.get("draft") == "false":
+        # PR#11 格一镜像:生产 PATCH 必须显式带 tag_name。缺失时按 v0.1.4 事故形状
+        # 建模——tag 静默保持 untagged 占位,发布后无可补救;测试可观测地失真。
+        if "tag_name" not in fields:
+            rel["tag_name"] = f"untagged-nofield-{rel['id']:08x}"
+        elif fields["tag_name"] != rel.get("name") and fields["tag_name"] != rel.get("tag_name"):
+            # 显式 tag_name 与草稿身份不符:如实落进状态(生产侧 require 会拒)
+            rel["tag_name"] = fields["tag_name"]
+        else:
+            rel["tag_name"] = fields["tag_name"]
         if rel.get("publish_seq") is None:
             state["publish_seq"] += 1
             rel["publish_seq"] = state["publish_seq"]
